@@ -80,10 +80,10 @@ use devices::{
     VOLATILE_REAPPLY_CONFIRM_RETRIES, assignments_changed, build_devices, bump_settings_epoch,
     carry_lifecycle_budgets, changed_follower_cookies, changed_force_sensing,
     config_keeps_os_layout, configured_dpi, configured_force_sensing, configured_report_rate,
-    configured_wheel_mode, host_switch_links, is_hidpp_device, keeps_os_layout, main_wheel_divert,
-    newly_kept_os_layouts, os_layout_appeared, pick_current, plan_disabled_keys_recovery,
-    plan_reapply, published_inventories, reconnect_follower_cookies, same_device_lifecycle,
-    saved_speed, settings_moved, stable_id, wheel_inverted,
+    configured_wheel_mode, host_switch_links, is_hidpp_device, is_input_device, keeps_os_layout,
+    main_wheel_divert, newly_kept_os_layouts, os_layout_appeared, pick_current,
+    plan_disabled_keys_recovery, plan_reapply, published_inventories, reconnect_follower_cookies,
+    same_device_lifecycle, saved_speed, settings_moved, stable_id, wheel_inverted,
 };
 
 /// The minimal per-device facts the agent needs: the config key (binding /
@@ -93,6 +93,7 @@ use devices::{
 struct AgentDevice {
     config_key: String,
     model_key: String,
+    driver_id: Option<String>,
     route: Option<DeviceRoute>,
     slot: u8,
     serial: Option<String>,
@@ -118,6 +119,12 @@ struct AgentDevice {
 }
 
 impl AgentDevice {
+    /// Whether this device is a generic third-party HID mouse handled through
+    /// the OS input hook rather than Logitech's HID++ protocol.
+    fn is_generic_mouse(&self) -> bool {
+        self.driver_id.as_deref() == Some(openlogi_core::hid::GENERIC_MOUSE_DRIVER_ID)
+    }
+
     /// A reload may adopt the remembered route into a physical key without
     /// another inventory pass. Resolve against the supplied config, not the
     /// key cached when this inventory record was built.
@@ -984,7 +991,7 @@ impl Orchestrator {
     fn current_device(&self) -> Option<&AgentDevice> {
         self.devices
             .get(self.current)
-            .filter(|device| is_hidpp_device(device))
+            .filter(|device| is_input_device(device))
     }
 
     fn current_key(&self) -> Option<&str> {
@@ -1051,17 +1058,18 @@ impl Orchestrator {
         let mut bindings = button_bindings_for(&self.config, key, app, None);
         let mut gestures = oshook_gestures_for(&self.config, key, app);
         if cfg!(target_os = "macos")
-            && let Some(key) = key
-            && !self.is_spy_only(key)
+            && let Some(selected) = selected
+            && is_hidpp_device(selected)
+            && !self.is_spy_only(&selected.config_key)
         {
-            for button in hidpp_side_gesture_maps_for(&self.config, key, app)
+            for button in hidpp_side_gesture_maps_for(&self.config, &selected.config_key, app)
                 .keys()
                 .filter(|&&button| button != ButtonId::MiddleClick)
             {
                 // macOS gives HID++ exclusive ownership of both edges of
-                // Back/Forward. Windows, and macOS for the wheel button whose
-                // raw-XY support varies by device, keep this global map as a
-                // passive fallback when the physical control cannot arm raw XY.
+                // Back/Forward on HID++ devices. Generic mice have no HID++
+                // capture session, and Windows / macOS wheel buttons keep this
+                // global map so the OS hook handles them directly.
                 bindings.remove(button);
                 gestures.remove(button);
             }
@@ -1283,7 +1291,7 @@ impl Orchestrator {
         let Some((route, unit_id)) = self
             .devices
             .iter()
-            .find(|device| device.config_key == key && device.online)
+            .find(|device| device.config_key == key && device.online && is_hidpp_device(device))
             .and_then(|device| Some((device.route.clone()?, device.unit_id)))
         else {
             debug!(
@@ -1415,6 +1423,9 @@ impl Orchestrator {
 
     /// One device as Flow sees it, keyed like [`Self::capture_identity`].
     fn flow_inventory_device(dev: &AgentDevice) -> Option<InventoryDevice> {
+        if !is_hidpp_device(dev) {
+            return None;
+        }
         let identity = DeviceIdentity::from_parts(dev.serial.as_deref(), dev.unit_id);
         let key = canonical_device_key(&stable_id(dev), Some(&identity))
             .or_else(|| PhysicalDeviceKey::parse(&dev.config_key))?;
@@ -1442,11 +1453,9 @@ impl Orchestrator {
             return;
         };
         let mut by_key = std::collections::HashMap::new();
-        for dev in self
-            .devices
-            .iter()
-            .filter(|dev| dev.online && self.config.device_enabled(&dev.config_key))
-        {
+        for dev in self.devices.iter().filter(|dev| {
+            dev.online && is_hidpp_device(dev) && self.config.device_enabled(&dev.config_key)
+        }) {
             let Some(route) = dev.route.clone() else {
                 continue;
             };
@@ -1503,7 +1512,9 @@ impl Orchestrator {
     fn speed_mice(&self) -> impl Iterator<Item = SpeedMouse> + '_ {
         self.devices
             .iter()
-            .filter(|dev| dev.online && self.config.device_enabled(&dev.config_key))
+            .filter(|dev| {
+                dev.online && is_hidpp_device(dev) && self.config.device_enabled(&dev.config_key)
+            })
             .filter_map(|dev| {
                 Some(SpeedMouse {
                     key: dev.config_key.clone(),
@@ -1579,9 +1590,9 @@ impl Orchestrator {
         CapturePublication::new(plans, routes)
     }
 
-    /// Physical key and route of one online device inventory can still address.
+    /// Physical key and route of one online HID++ device inventory can still address.
     fn capture_identity(dev: &AgentDevice) -> Option<(PhysicalDeviceKey, DeviceRoute)> {
-        if !dev.online {
+        if !dev.online || !is_hidpp_device(dev) {
             return None;
         }
         let route = dev.route.clone()?;
@@ -1937,6 +1948,16 @@ impl Orchestrator {
         let Some(route) = dev.route.clone() else {
             return;
         };
+        if !is_hidpp_device(dev) {
+            if let Some(capabilities) = dev.light_capabilities
+                && let Some(light) = self.effective_light_settings(&dev.config_key)
+            {
+                self.shared
+                    .hardware
+                    .set_light_in_background(Some(route), &light, capabilities);
+            }
+            return;
+        }
         let key = &dev.config_key;
         let route_key = stable_id(dev).route_key();
         let device = self.config.devices.get(key.as_str());
@@ -2127,7 +2148,11 @@ impl Orchestrator {
     /// it on every reload costs at most one wheel-mode read per device — and
     /// still recovers a device whose earlier write timed out while it was waking.
     fn apply_native_wheel_modes(&self) {
-        for dev in self.devices.iter().filter(|dev| dev.online) {
+        for dev in self
+            .devices
+            .iter()
+            .filter(|dev| dev.online && is_hidpp_device(dev))
+        {
             let Some(route) = dev.route.clone() else {
                 continue;
             };

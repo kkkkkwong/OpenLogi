@@ -57,6 +57,7 @@ fn dev(key: &str, slot: u8, online: bool) -> AgentDevice {
     AgentDevice {
         config_key: key.to_string(),
         model_key: key.to_string(),
+        driver_id: None,
         route: Some(DeviceRoute::Bolt {
             receiver_uid: "AA00".to_string(),
             slot,

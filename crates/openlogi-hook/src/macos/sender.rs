@@ -148,7 +148,7 @@ pub(super) fn sender_device_info(sender_id: u64) -> SenderDeviceInfo {
                 let info = SenderDeviceInfo {
                     is_trackpad: product_name
                         .as_deref()
-                        .is_some_and(|p| p.to_lowercase().contains("trackpad")),
+                        .is_some_and(openlogi_core::hid::is_trackpad_or_touch_name),
                     event_device: EventDevice {
                         vendor_id: num_prop("VendorID").or_else(|| num_prop("idVendor")),
                         product_id: num_prop("ProductID").or_else(|| num_prop("idProduct")),

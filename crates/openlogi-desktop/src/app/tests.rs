@@ -2175,3 +2175,167 @@ fn a_gaming_keyboard_gets_no_keys_or_mouse_tabs() {
     assert!(!tabs.contains(&DetailTab::Buttons) && !tabs.contains(&DetailTab::ActionsRing));
     assert!(tabs.contains(&DetailTab::Lighting));
 }
+
+fn generic_bt_mouse_standalone() -> openlogi_core::device::StandaloneDevice {
+    openlogi_core::device::StandaloneDevice {
+        address: openlogi_core::device::RawDeviceAddress {
+            vendor_id: 0x1235,
+            product_id: 0xaa22,
+            usage_page: 0x0001,
+            usage_id: 0x0002,
+            identity: "stable:default".to_string(),
+        },
+        display_name: "BT5.0 Mouse".to_string(),
+        manufacturer: None,
+        serial_number: None,
+        unit_id: [0; 4],
+        kind: DeviceKind::Mouse,
+        online: true,
+        capabilities: Some(Capabilities::default()),
+        light_capabilities: None,
+        driver_id: openlogi_core::hid::GENERIC_MOUSE_DRIVER_ID.to_string(),
+        registry_model_id: None,
+    }
+}
+
+#[test]
+fn generic_third_party_mouse_gets_host_side_tabs_layout_and_persists_offline() {
+    use crate::services::assets::AssetResolver;
+    use crate::state::{AppState, Sources};
+
+    let resolver = AssetResolver::new();
+    let (commands, _rx) = tokio::sync::mpsc::unbounded_channel();
+    let standalone = [generic_bt_mouse_standalone()];
+    let mut state = AppState::new(Sources {
+        standalone: &standalone,
+        ..Sources::in_memory(
+            openlogi_core::config::Config::default(),
+            &resolver,
+            commands,
+        )
+    });
+
+    let record = state
+        .current_record()
+        .expect("generic mouse should be listed and selected")
+        .clone();
+    assert_eq!(record.config_key, "raw:1235:aa22:0001:0002:stable:default");
+    assert!(record.is_generic_mouse());
+    assert!(!record.is_hidpp());
+    assert!(record.persistent);
+
+    let tabs = DetailTab::tabs_for(&record);
+    let mut expected = vec![DetailTab::Buttons, DetailTab::ActionsRing];
+    if openlogi_hook::SOFTWARE_SCROLL_INVERSION {
+        expected.push(DetailTab::Pointer);
+    }
+    expected.push(DetailTab::Device);
+    assert_eq!(tabs, expected);
+    assert_eq!(DetailTab::default_for(&record), DetailTab::Buttons);
+    assert!(super::offers_actions_ring(&record));
+    assert_eq!(
+        state.current_button_layout(),
+        Some(&openlogi_core::binding::STANDARD_BUTTONS)
+    );
+    assert_eq!(state.current_gaming_layout(), None);
+    assert_eq!(
+        state.current_scroll_inversion_available(),
+        openlogi_hook::SOFTWARE_SCROLL_INVERSION
+    );
+    assert_eq!(
+        state.current_scroll_inversion_is_software(),
+        openlogi_hook::SOFTWARE_SCROLL_INVERSION
+    );
+
+    if openlogi_hook::SOFTWARE_SCROLL_INVERSION {
+        let _ = state.commit_invert_scroll(true);
+        assert!(state.current_invert_scroll());
+    }
+
+    // After the mouse disconnects, its offline placeholder rebuilt from
+    // persisted config preserves the generic-mouse identity and host-side tabs.
+    let _ = state.refresh_inventories(&[], &[], &resolver, &[]);
+    let offline = state
+        .current_record()
+        .expect("offline placeholder should survive disconnect");
+    assert!(!offline.is_online());
+    assert!(offline.is_generic_mouse());
+    assert!(!offline.is_hidpp());
+    assert_eq!(DetailTab::tabs_for(offline), expected);
+    if openlogi_hook::SOFTWARE_SCROLL_INVERSION {
+        assert!(state.current_invert_scroll());
+    }
+}
+
+#[gpui::test]
+fn generic_third_party_mouse_skips_hidpp_reads_and_renders_pointer_tab(
+    cx: &mut gpui::TestAppContext,
+) {
+    use gpui::AppContext as _;
+    use gpui_kit::component::Root;
+
+    use super::AppView;
+    use crate::services::{assets::AssetResolver, i18n::LOCALE_LOCK};
+    use crate::state::{AppState, Sources};
+
+    let _locale = LOCALE_LOCK.lock().unwrap();
+    rust_i18n::set_locale("en");
+    let (commands, mut sent) = tokio::sync::mpsc::unbounded_channel();
+    cx.update(|cx| {
+        gpui_kit::init(cx);
+        crate::ui::theme::register_builtin_themes(cx);
+        let resolver = AssetResolver::new();
+        let standalone = [generic_bt_mouse_standalone()];
+        let state = cx.new(|_| {
+            let mut state = AppState::new(Sources {
+                standalone: &standalone,
+                ..Sources::in_memory(
+                    openlogi_core::config::Config::ephemeral(),
+                    &resolver,
+                    commands,
+                )
+            });
+            let _ = state.set_agent_link(crate::state::AgentLink::Ready(status_with(
+                openlogi_ipc::SecureInput::Off,
+            )));
+            state
+        });
+        AppState::set_global(state, cx);
+        AppState::load_current_device_reads(cx);
+    });
+
+    while let Ok(cmd) = sent.try_recv() {
+        assert!(
+            matches!(cmd, crate::services::ipc::Command::LoadConfig(_)),
+            "generic third-party mouse must not issue HID++ read commands"
+        );
+    }
+
+    let mut app_view = None;
+    let (_, visual) = cx.add_window_view(|window, cx| {
+        let view = cx.new(|cx| AppView::new(window, cx));
+        app_view = Some(view.clone());
+        Root::new(view, window, cx)
+    });
+    let app_view = app_view.expect("AppView entity created");
+    visual.update(|window, cx| {
+        app_view.update(cx, |app, cx| {
+            app.open_device("raw:1235:aa22:0001:0002:stable:default".to_string(), cx);
+            if openlogi_hook::SOFTWARE_SCROLL_INVERSION {
+                app.active_tab = DetailTab::Pointer;
+                cx.notify();
+            }
+        });
+        window.draw(cx).clear(cx);
+    });
+    assert!(
+        visual.debug_bounds("detail-tab-body").is_some(),
+        "detail screen must render for a generic third-party mouse"
+    );
+    if openlogi_hook::SOFTWARE_SCROLL_INVERSION {
+        assert!(
+            visual.debug_bounds("invert-scroll-row").is_some(),
+            "Pointer tab must render the software scroll-inversion control for a generic mouse"
+        );
+    }
+}

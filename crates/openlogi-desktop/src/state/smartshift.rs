@@ -91,6 +91,7 @@ impl AppState {
     pub(super) fn load_current_smartshift(&mut self, cx: &mut Context<Self>) {
         let Some((key, route)) = self
             .current_record()
+            .filter(|record| record.is_hidpp())
             .and_then(|record| Some((record.device_key(), record.route.clone()?)))
         else {
             return;

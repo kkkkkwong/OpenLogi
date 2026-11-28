@@ -434,6 +434,19 @@ fn pointer_tab(
     cx: &mut Context<AppView>,
 ) -> impl IntoElement {
     let pal = theme::palette(cx);
+    let generic_mouse = AppState::try_read(cx)
+        .and_then(AppState::current_record)
+        .is_some_and(DeviceRecord::is_generic_mouse);
+    if generic_mouse {
+        // Generic third-party HID mice have no HID++ sensor DPI, SmartShift,
+        // or 0x2121 HiResWheel hardware; show only the applicable software
+        // scrolling card so the page stays focused on controls that work.
+        return tab_body(
+            DetailTab::Pointer,
+            ContentWidth::Small,
+            scrolling_card(pal, true, cx),
+        );
+    }
     tab_body(
         DetailTab::Pointer,
         ContentWidth::Large,
@@ -462,7 +475,7 @@ fn pointer_tab(
                 div()
                     .min_w(POINTER_CARD_MIN_W)
                     .flex_1()
-                    .child(scrolling_card(pal, cx)),
+                    .child(scrolling_card(pal, false, cx)),
             )
             .children(onboard_card(pal, cx).map(pointer_grid_card))
             // Full width, so it always starts its own row at the bottom.
@@ -647,7 +660,11 @@ fn inversion_description(supported: bool, is_software: bool) -> gpui::SharedStri
 /// Scrolling card: per-device inversion, wheel-resolution and smooth-wheel controls.
 /// Pure config — no hardware read — so it is a plain settings block rather than
 /// an `Entity` panel like DPI / SmartShift.
-fn scrolling_card(pal: Palette, cx: &mut Context<AppView>) -> impl IntoElement {
+fn scrolling_card(
+    pal: Palette,
+    software_only: bool,
+    cx: &mut Context<AppView>,
+) -> impl IntoElement {
     let ScrollingFacts {
         inverted,
         inversion_supported,
@@ -673,6 +690,7 @@ fn scrolling_card(pal: Palette, cx: &mut Context<AppView>) -> impl IntoElement {
         .justify_between()
         .items_center()
         .gap_4()
+        .debug_selector(|| "invert-scroll-row".into())
         .child(
             v_flex()
                 .flex_1()
@@ -735,14 +753,16 @@ fn scrolling_card(pal: Palette, cx: &mut Context<AppView>) -> impl IntoElement {
             hires == HiresWheel::Here,
             cx,
         ));
+    let mut body = v_flex().gap_4().child(inversion_row);
+    if !software_only {
+        body = body
+            .child(resolution_row)
+            .child(smooth_wheel_row(pal, smooth_wheel, hires));
+    }
     PanelCard::new(
         tr!("pointer.scrolling"),
         Icon::empty().path("action-icons/mouse.svg"),
-        v_flex()
-            .gap_4()
-            .child(inversion_row)
-            .child(resolution_row)
-            .child(smooth_wheel_row(pal, smooth_wheel, hires)),
+        body,
     )
 }
 

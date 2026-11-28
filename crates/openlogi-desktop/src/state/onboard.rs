@@ -26,15 +26,19 @@ impl AppState {
             .and_then(|record| GamingLayout::for_model_key(&record.model_key))
     }
 
-    /// The buttons the Buttons panel draws for a gaming mouse: its model's
-    /// layout, or the standard buttons for a model nobody has dumped.
+    /// The buttons the Buttons panel draws for a mouse without ReprogControls
+    /// diversion: a gaming mouse's model layout, or the standard OS-hook
+    /// buttons (`MiddleClick`, `Back`, `Forward`) for an undumped gaming mouse
+    /// or a generic third-party HID mouse.
     #[must_use]
     pub fn current_button_layout(&self) -> Option<&'static GamingLayout> {
-        self.current_record()
-            .and_then(|record| {
-                GamingButtons::for_device(&record.model_key, record.capabilities.as_ref())
-            })
-            .map(GamingButtons::layout)
+        self.current_record().and_then(|record| {
+            if record.is_generic_mouse() {
+                return Some(&openlogi_core::binding::STANDARD_BUTTONS);
+            }
+            GamingButtons::for_device(&record.model_key, record.capabilities.as_ref())
+                .map(GamingButtons::layout)
+        })
     }
 
     #[must_use]

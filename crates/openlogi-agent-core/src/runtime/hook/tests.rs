@@ -683,12 +683,17 @@ fn safari_target_never_relaxes_device_isolation() {
     }));
     let sources = [
         Some(EventDevice {
-            vendor_id: Some(0x045e),
-            product_name: Some("Microsoft Mouse".into()),
-            ..EventDevice::default()
+            vendor_id: Some(0x05ac),
+            product_id: Some(0x030d),
+            product_name: Some("Magic Mouse".into()),
         }),
         Some(EventDevice {
             product_name: Some("Magic Trackpad".into()),
+            ..EventDevice::default()
+        }),
+        Some(EventDevice {
+            vendor_id: Some(0x1234),
+            product_name: Some("OpenLogi Virtual Keyboard".into()),
             ..EventDevice::default()
         }),
         None,
@@ -727,10 +732,23 @@ fn scroll_interception_uses_the_button_source_safety_policy_and_skips_trackpads(
         product_name: Some("Magic Trackpad".to_string()),
         ..EventDevice::default()
     };
+    let generic_mouse = EventDevice {
+        vendor_id: Some(0x1235),
+        product_id: Some(0xaa22),
+        product_name: Some("BT5.0 Mouse".to_string()),
+    };
+    let magic_mouse = EventDevice {
+        vendor_id: Some(0x05ac),
+        product_id: Some(0x030d),
+        product_name: Some("Magic Mouse".to_string()),
+    };
 
     assert!(scroll_source_may_intercept(false, Some(&logitech)));
     assert!(!scroll_source_may_intercept(true, Some(&logitech)));
+    assert!(scroll_source_may_intercept(false, Some(&generic_mouse)));
+    assert!(!scroll_source_may_intercept(true, Some(&generic_mouse)));
     assert!(!scroll_source_may_intercept(false, Some(&trackpad)));
+    assert!(!scroll_source_may_intercept(false, Some(&magic_mouse)));
     assert_eq!(
         scroll_source_may_intercept(false, None),
         !cfg!(target_os = "macos"),

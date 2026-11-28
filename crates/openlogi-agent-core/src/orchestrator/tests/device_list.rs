@@ -6,6 +6,7 @@ fn raw_light_dev(key: &str) -> AgentDevice {
     AgentDevice {
         config_key: key.to_string(),
         model_key: "Litra Glow".to_string(),
+        driver_id: Some("litra".to_string()),
         route: Some(DeviceRoute::RawHid {
             vendor_id: 0x046d,
             product_id: 0xc900,
@@ -339,4 +340,100 @@ fn a_link_removed_after_the_keyboard_left_is_still_cleared() {
     orchestrator.refresh_inventory(std::slice::from_ref(&mouse_inventory), &[], false);
     orchestrator.reload_config(Config::default());
     assert_eq!(orchestrator.follower_cookies().held_for(mouse), [byte]);
+}
+
+fn generic_bt_mouse() -> StandaloneDevice {
+    StandaloneDevice {
+        address: RawDeviceAddress {
+            vendor_id: 0x1235,
+            product_id: 0xaa22,
+            usage_page: 0x0001,
+            usage_id: 0x0002,
+            identity: "stable:default".to_string(),
+        },
+        display_name: "BT5.0 Mouse".to_string(),
+        manufacturer: None,
+        serial_number: None,
+        unit_id: [0; 4],
+        kind: DeviceKind::Mouse,
+        online: true,
+        capabilities: Some(Capabilities::default()),
+        light_capabilities: None,
+        driver_id: openlogi_core::hid::GENERIC_MOUSE_DRIVER_ID.to_string(),
+        registry_model_id: None,
+    }
+}
+
+#[test]
+fn generic_third_party_mouse_is_selected_drives_oshook_and_skips_hidpp_capture() {
+    use openlogi_core::binding::{Action, Binding, ButtonId, GestureDirection};
+
+    let key = "raw:1235:aa22:0001:0002:stable:default";
+    let mut config = Config::default();
+    config.set_selected_device(Some(key.to_string()));
+    config.set_binding(
+        key,
+        ButtonId::Back,
+        Binding::Gesture(
+            [
+                (GestureDirection::Click, Action::MouseBack),
+                (GestureDirection::Up, Action::MissionControl),
+            ]
+            .into_iter()
+            .collect(),
+        ),
+    );
+    config.set_binding(
+        key,
+        ButtonId::MiddleClick,
+        Binding::Single(Action::ShowActionsRing),
+    );
+    config.set_invert_scroll(key, true);
+    config
+        .devices
+        .entry(key.to_string())
+        .or_default()
+        .action_ring
+        .enabled = true;
+
+    let mut orch = orchestrator(config);
+    orch.refresh_inventory(&[], &[generic_bt_mouse()], false);
+
+    assert_eq!(orch.current_key(), Some(key));
+    assert!(
+        orch.shared.capture_plans.borrow().plans().is_empty(),
+        "generic third-party mice must never enter HID++ capture plans"
+    );
+    assert!(
+        !orch.needs_reapply_confirmation(),
+        "generic third-party mice have no volatile HID++ settings to confirm"
+    );
+
+    let maps = orch.shared.hook_maps.read().expect("hook maps");
+    assert_eq!(maps.selected_device.as_deref(), Some(key));
+    assert!(
+        maps.gestures.contains_key(&ButtonId::Back),
+        "OS hook must keep Back gestures for generic mice on every OS including macOS"
+    );
+    assert!(
+        maps.bindings.contains_key(&ButtonId::MiddleClick),
+        "OS hook must receive single-action bindings for generic mice"
+    );
+    drop(maps);
+
+    assert!(
+        openlogi_hook::scroll_inversion(),
+        "software scroll inversion should be published for generic mice"
+    );
+    let ring = orch
+        .action_ring_session(None)
+        .expect("Actions Ring session should build for generic mice");
+    assert_eq!(ring.device_key, key);
+    assert!(
+        ring.haptic_route.is_none(),
+        "generic mice must not claim a HID++ haptic route"
+    );
+
+    // Reset process-global scroll inversion flag so sibling tests are unaffected.
+    openlogi_hook::set_scroll_inversion(false);
 }

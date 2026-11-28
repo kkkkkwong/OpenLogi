@@ -226,6 +226,7 @@ pub(super) fn build_devices(
             devices.push(AgentDevice {
                 config_key: config_key.into_string(),
                 model_key: model.model_key(),
+                driver_id: None,
                 route,
                 slot: paired.slot,
                 serial: model.serial_number.clone(),
@@ -257,6 +258,7 @@ pub(super) fn build_devices(
         devices.push(AgentDevice {
             config_key: config_key.into_string(),
             model_key: device.display_name.clone(),
+            driver_id: Some(device.driver_id.clone()),
             route: Some(route),
             slot: DIRECT_DEVICE_INDEX,
             serial: device.serial_number.clone(),
@@ -706,7 +708,11 @@ pub(super) fn reapply_targets(
 ) -> Vec<usize> {
     next.iter()
         .enumerate()
-        .filter(|(_, dev)| dev.online && dev.route.is_some())
+        .filter(|(_, dev)| {
+            dev.online
+                && dev.route.is_some()
+                && (is_hidpp_device(dev) || dev.light_capabilities.is_some())
+        })
         .filter(|(_, dev)| {
             if reapply_all {
                 return true;
@@ -894,30 +900,35 @@ pub(super) fn plan_disabled_keys_recovery(
     (targets, next_recovery)
 }
 
-/// Index of the selected HID++ input device. Prefer the saved selection while
-/// it is an online input route, otherwise the first online input route. If
-/// every input device is offline, preserve the saved selection (or the first
-/// input route) so its configuration remains stable. Standalone raw-HID
-/// devices participate in inventory and settings re-apply but must never
+/// Index of the selected input device (HID++ device or generic third-party
+/// HID mouse). Prefer the saved selection while it is an online input route,
+/// otherwise the first online input route. If every input device is offline,
+/// preserve the saved selection (or the first input route) so its
+/// configuration remains stable. Non-input standalone raw-HID devices (such as
+/// Litra lights) participate in inventory and settings re-apply but must never
 /// replace the mouse/keyboard capture target when selected in the GUI.
 pub(super) fn pick_current(devices: &[AgentDevice], saved: Option<&str>) -> usize {
     let saved = saved.and_then(|key| {
         devices
             .iter()
-            .position(|device| device.config_key == key && is_hidpp_device(device))
+            .position(|device| device.config_key == key && is_input_device(device))
     });
     saved
         .filter(|&idx| devices[idx].online)
         .or_else(|| {
             devices
                 .iter()
-                .position(|device| device.online && is_hidpp_device(device))
+                .position(|device| device.online && is_input_device(device))
         })
         .or(saved)
-        .or_else(|| devices.iter().position(is_hidpp_device))
+        .or_else(|| devices.iter().position(is_input_device))
         .unwrap_or(0)
 }
 
 pub(super) fn is_hidpp_device(device: &AgentDevice) -> bool {
     !matches!(device.route, Some(DeviceRoute::RawHid { .. }))
+}
+
+pub(super) fn is_input_device(device: &AgentDevice) -> bool {
+    is_hidpp_device(device) || device.is_generic_mouse()
 }

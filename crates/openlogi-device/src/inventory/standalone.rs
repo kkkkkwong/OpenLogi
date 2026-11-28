@@ -4,12 +4,18 @@ use std::collections::{HashMap, HashSet};
 
 use openlogi_core::device::{Capabilities, DeviceKind, RawDeviceAddress, StandaloneDevice};
 use openlogi_device_registry::g600::{G600_DRIVER_ID, G600_NAME, matches_g600};
+use openlogi_device_registry::generic_mouse::{
+    GENERIC_MOUSE_DRIVER_ID, HID_USAGE_PAGE_GENERIC_DESKTOP, is_generic_hid_mouse,
+};
 use openlogi_device_registry::headset::{GAMING_HEADSET_DRIVER_ID, find_gaming_headset};
 use openlogi_device_registry::litra::find_litra;
 
 use super::InventoryError;
 use crate::backend::HidBackend;
 use crate::write::litra_capabilities;
+
+/// HID Usage ID: Keyboard (`0x0006`) under Generic Desktop Controls (`0x0001`).
+const HID_USAGE_KEYBOARD: u16 = 0x0006;
 
 /// Enumerate recognized standalone devices without probing them as HID++.
 ///
@@ -19,13 +25,41 @@ use crate::write::litra_capabilities;
 pub async fn enumerate_standalone(
     backend: &dyn HidBackend,
 ) -> Result<Vec<StandaloneDevice>, InventoryError> {
-    let devices = backend.enumerate().await?;
-    let devices: Vec<_> = devices
-        .into_iter()
-        .filter_map(|device| standalone_device(&device))
-        .collect();
+    let nodes = backend.enumerate().await?;
+    let devices = collect_standalone_devices(&nodes);
     validate_no_ambiguous_nodes(&devices)?;
     Ok(devices)
+}
+
+fn collect_standalone_devices(nodes: &[crate::backend::NodeInfo]) -> Vec<StandaloneDevice> {
+    // Track OS HID nodes whose primary (first-listed) collection is a Keyboard
+    // (0x0001/0x0006). Keyboards with mouse-key or macro support (such as BLE
+    // mechanical keyboards or QMK/VIA boards) expose a secondary mouse usage
+    // pair on the same OS node and must not be surfaced as generic mice.
+    let mut keyboard_primary_nodes = HashSet::new();
+    let mut seen_nodes = HashSet::new();
+    for node in nodes {
+        if seen_nodes.insert(&node.id)
+            && node.usage_page == HID_USAGE_PAGE_GENERIC_DESKTOP
+            && node.usage_id == HID_USAGE_KEYBOARD
+        {
+            keyboard_primary_nodes.insert(&node.id);
+        }
+    }
+
+    let devices: Vec<_> = nodes
+        .iter()
+        .filter_map(|device| {
+            let standalone = standalone_device(device)?;
+            if standalone.driver_id == GENERIC_MOUSE_DRIVER_ID
+                && keyboard_primary_nodes.contains(&device.id)
+            {
+                return None;
+            }
+            Some(standalone)
+        })
+        .collect();
+    dedup_generic_mice(devices)
 }
 
 /// Classifies one enumerated HID node against every standalone driver family
@@ -114,7 +148,84 @@ pub(super) fn standalone_device(device: &crate::backend::NodeInfo) -> Option<Sta
         });
     }
 
-    None
+    generic_mouse_device(device)
+}
+
+fn generic_mouse_device(device: &crate::backend::NodeInfo) -> Option<StandaloneDevice> {
+    let trimmed_name = device.name.trim();
+    if !is_generic_hid_mouse(
+        device.vendor_id,
+        device.usage_page,
+        device.usage_id,
+        (!trimmed_name.is_empty()).then_some(trimmed_name),
+    ) {
+        return None;
+    }
+    let serial_number = device
+        .serial_number
+        .as_deref()
+        .map(str::trim)
+        .filter(|serial| !serial.is_empty())
+        .map(str::to_owned);
+    let identity = serial_number.as_deref().map_or_else(
+        || "stable:default".to_owned(),
+        |serial| format!("serial:{}", serial.to_ascii_lowercase()),
+    );
+    let display_name = if trimmed_name.is_empty() {
+        format!(
+            "HID Mouse ({:04x}:{:04x})",
+            device.vendor_id, device.product_id
+        )
+    } else {
+        trimmed_name.to_owned()
+    };
+    Some(StandaloneDevice {
+        address: RawDeviceAddress {
+            vendor_id: device.vendor_id,
+            product_id: device.product_id,
+            usage_page: device.usage_page,
+            usage_id: device.usage_id,
+            identity,
+        },
+        display_name,
+        manufacturer: device.manufacturer.clone(),
+        serial_number,
+        unit_id: [0; 4],
+        kind: DeviceKind::Mouse,
+        online: true,
+        // Host-side only: measured as empty HID++ capabilities so clients
+        // never attempt HID++ reads or writes against a generic mouse.
+        capabilities: Some(Capabilities::default()),
+        light_capabilities: None,
+        driver_id: GENERIC_MOUSE_DRIVER_ID.to_owned(),
+        registry_model_id: None,
+    })
+}
+
+/// Collapse duplicate HID interfaces reported for the same generic third-party
+/// mouse. Unlike raw-HID writers (such as Litra lights), generic mice are
+/// driven purely through the OS input hook and never open a raw HID handle, so
+/// duplicate collections sharing the same `(VID, PID, usage, identity)` tuple
+/// must collapse to one entry rather than failing enumeration with
+/// [`InventoryError::AmbiguousRawDevice`].
+fn dedup_generic_mice(devices: Vec<StandaloneDevice>) -> Vec<StandaloneDevice> {
+    let mut seen = HashSet::new();
+    devices
+        .into_iter()
+        .filter(|device| {
+            if device.driver_id != GENERIC_MOUSE_DRIVER_ID {
+                return true;
+            }
+            let address = &device.address;
+            seen.insert((
+                address.vendor_id,
+                address.product_id,
+                address.usage_page,
+                address.usage_id,
+                address.identity.clone(),
+            ))
+        })
+        .collect()
 }
 
 /// Reject multiple nodes that the route cannot distinguish safely.
@@ -163,11 +274,163 @@ mod tests {
     use crate::backend::{NodeId, NodeInfo};
     use crate::write::matches_litra;
 
-    use super::{InventoryError, standalone_device, validate_no_ambiguous_nodes};
+    use super::{
+        InventoryError, collect_standalone_devices, dedup_generic_mice, standalone_device,
+        validate_no_ambiguous_nodes,
+    };
 
     #[test]
     fn glow_fixture_matches_standalone_driver() {
         assert!(matches_litra(0x046d, 0xc900, 0xff43, 0x0202));
+    }
+
+    fn generic_mouse_node(
+        id: &str,
+        vendor_id: u16,
+        product_id: u16,
+        name: &str,
+        serial_number: Option<&str>,
+    ) -> NodeInfo {
+        NodeInfo {
+            id: NodeId::from(id.to_string()),
+            vendor_id,
+            product_id,
+            usage_page: 0x0001,
+            usage_id: 0x0002,
+            name: name.into(),
+            manufacturer: None,
+            serial_number: serial_number.map(str::to_string),
+        }
+    }
+
+    #[test]
+    fn third_party_mouse_is_discovered_with_persistent_stable_identity() {
+        let node = generic_mouse_node("bt-node-1", 0x1235, 0xaa22, "BT5.0 Mouse", None);
+        let device = standalone_device(&node).expect("generic third-party mouse is recognized");
+
+        assert_eq!(device.kind, DeviceKind::Mouse);
+        assert_eq!(device.display_name, "BT5.0 Mouse");
+        assert_eq!(device.driver_id, "generic-hid-mouse");
+        assert_eq!(device.address.identity, "stable:default");
+        assert_eq!(device.capabilities, Some(Capabilities::default()));
+        assert!(device.light_capabilities.is_none());
+
+        let stable = openlogi_core::device_order::DeviceStableId::from_parts(
+            Some(&device.route()),
+            openlogi_core::hid::DIRECT_DEVICE_INDEX,
+            device.serial_number.as_deref(),
+            device.unit_id,
+        );
+        assert_eq!(
+            stable
+                .physical_key()
+                .map(openlogi_core::device_order::PhysicalDeviceKey::into_string),
+            Some("raw:1235:aa22:0001:0002:stable:default".to_string())
+        );
+    }
+
+    #[test]
+    fn third_party_mouse_prefers_serial_identity_when_present() {
+        let node = generic_mouse_node("usb-1", 0x1532, 0x0084, "DeathAdder V2", Some("SN-42A"));
+        let device = standalone_device(&node).expect("serial-bearing mouse is recognized");
+
+        assert_eq!(device.address.identity, "serial:sn-42a");
+        assert_eq!(device.serial_number.as_deref(), Some("SN-42A"));
+    }
+
+    #[test]
+    fn duplicate_serial_less_generic_mouse_nodes_dedup_without_ambiguity_error() {
+        let a = standalone_device(&generic_mouse_node(
+            "iface-1",
+            0x1235,
+            0xaa22,
+            "BT5.0 Mouse",
+            None,
+        ))
+        .unwrap();
+        let b = standalone_device(&generic_mouse_node(
+            "iface-2",
+            0x1235,
+            0xaa22,
+            "BT5.0 Mouse",
+            None,
+        ))
+        .unwrap();
+
+        let deduped = dedup_generic_mice(vec![a, b]);
+        assert_eq!(deduped.len(), 1);
+        let validation = validate_no_ambiguous_nodes(&deduped);
+        assert!(
+            validation.is_ok(),
+            "deduped generic mice must pass ambiguity validation: {validation:?}"
+        );
+    }
+
+    #[test]
+    fn keyboard_with_secondary_mouse_collection_is_not_discovered_as_generic_mouse() {
+        let keyboard_primary = NodeInfo {
+            id: NodeId::from("r108-node".to_string()),
+            vendor_id: 0x25a7,
+            product_id: 0x2420,
+            usage_page: 0x0001,
+            usage_id: 0x0006,
+            name: "R108 BT5.0".into(),
+            manufacturer: None,
+            serial_number: None,
+        };
+        let keyboard_secondary_mouse = NodeInfo {
+            usage_id: 0x0002,
+            ..keyboard_primary.clone()
+        };
+        let mouse_primary = generic_mouse_node("bt-mouse", 0x1235, 0xaa22, "BT5.0 Mouse", None);
+        let mouse_secondary_keyboard = NodeInfo {
+            usage_id: 0x0006,
+            ..mouse_primary.clone()
+        };
+
+        let devices = collect_standalone_devices(&[
+            keyboard_primary,
+            keyboard_secondary_mouse,
+            mouse_primary,
+            mouse_secondary_keyboard,
+        ]);
+        assert_eq!(devices.len(), 1);
+        assert_eq!(devices[0].display_name, "BT5.0 Mouse");
+        assert_eq!(devices[0].address.vendor_id, 0x1235);
+    }
+
+    #[test]
+    fn apple_trackpad_and_logitech_mouse_collections_are_not_generic_mice() {
+        assert!(
+            standalone_device(&generic_mouse_node(
+                "apple-1",
+                0x05ac,
+                0x030d,
+                "Magic Mouse",
+                None
+            ))
+            .is_none()
+        );
+        assert!(
+            standalone_device(&generic_mouse_node(
+                "tp-1",
+                0x1235,
+                0xaa22,
+                "USB Trackpad",
+                None
+            ))
+            .is_none()
+        );
+        assert!(
+            standalone_device(&generic_mouse_node(
+                "logi-1",
+                0x046d,
+                0xb034,
+                "MX Master 3S",
+                None
+            ))
+            .is_none()
+        );
     }
 
     fn g600_node(usage_page: u16, usage_id: u16) -> NodeInfo {

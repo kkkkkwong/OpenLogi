@@ -56,7 +56,7 @@ use x11rb::protocol::xproto::ConnectionExt as _;
 
 use crate::{
     ButtonId, CursorPosition, Delivery, EventDevice, EventDisposition, ForegroundApp, HookBackend,
-    HookError, HookEvent, LOGITECH_VENDOR_ID, MouseEvent,
+    HookError, HookEvent, MouseEvent,
 };
 use button_debounce::{ButtonChange, ButtonDebounce};
 use foreground::{FRONTMOST, X11Source};
@@ -159,24 +159,6 @@ fn create_pipe() -> io::Result<(OwnedFd, OwnedFd)> {
 
 fn find_mouse_devices() -> Vec<(std::path::PathBuf, Device)> {
     evdev::enumerate()
-        // Only Logitech mice: the hook exists to remap devices OpenLogi
-        // manages, and grabbing an unrelated vendor's mouse would route its
-        // events through the virtual device and apply foreign remaps to it.
-        // `input_id().vendor()` is u16; crate::LOGITECH_VENDOR_ID is u32.
-        .filter(|(path, d)| {
-            let ours = u32::from(d.input_id().vendor()) == LOGITECH_VENDOR_ID;
-            if !ours
-                && d.supported_keys()
-                    .is_some_and(|keys| keys.contains(KeyCode::BTN_LEFT))
-            {
-                debug!(
-                    "not hooking {} ({}): not a Logitech device",
-                    path.display(),
-                    d.name().unwrap_or("unnamed"),
-                );
-            }
-            ours
-        })
         .filter(|(path, d)| {
             let vendor = u32::from(d.input_id().vendor());
             let hookable = is_hookable_mouse(
@@ -192,7 +174,7 @@ fn find_mouse_devices() -> Vec<(std::path::PathBuf, Device)> {
                     .is_some_and(|keys| keys.contains(KeyCode::BTN_LEFT))
             {
                 debug!(
-                    "not hooking {} ({}): has mouse buttons but is not a managed Logitech relative-pointer mouse",
+                    "not hooking {} ({}): has mouse buttons but is not a managed relative-pointer mouse",
                     path.display(),
                     d.name().unwrap_or("unnamed"),
                 );
@@ -213,9 +195,9 @@ fn find_mouse_devices() -> Vec<(std::path::PathBuf, Device)> {
 /// `POINTING_STICK` input property, which a re-injected uinput stream loses,
 /// and built-in sticks are never OpenLogi's target hardware.
 ///
-/// Only Logitech devices are grabbed: OpenLogi remaps Logitech mice, and an
-/// exclusive grab on any other vendor's pointer (or a misclassified built-in
-/// trackpad) would leave that device dead for the life of the agent (#484).
+/// Only remappable mouse sources are grabbed (Logitech and standard
+/// third-party external mice; Apple, zero-VID, trackpad, Magic Mouse, and
+/// virtual devices are excluded by the shared registry policy, #484).
 fn is_hookable_mouse(
     name: Option<&str>,
     keys: Option<&AttributeSetRef<KeyCode>>,
@@ -230,8 +212,7 @@ fn is_hookable_mouse(
     if name.is_some_and(uinput::is_own_device) {
         return false;
     }
-    // OpenLogi only remaps Logitech hardware — never grab foreign vendors.
-    if vendor_id != LOGITECH_VENDOR_ID {
+    if !openlogi_core::hid::is_remappable_mouse_source(Some(vendor_id), name) {
         return false;
     }
     // A mouse clicks and moves relatively; nothing else qualifies. This alone
@@ -1025,7 +1006,7 @@ mod tests {
                 ),
                 abs: None,
                 props: AttributeSet::new(),
-                vendor_id: LOGITECH_VENDOR_ID,
+                vendor_id: crate::LOGITECH_VENDOR_ID,
             }
         }
 
@@ -1057,17 +1038,20 @@ mod tests {
     }
 
     #[test]
-    fn non_logitech_mouse_is_not_hookable() {
+    fn excluded_vendors_are_not_hookable_and_third_party_mice_are() {
         let mut caps = Caps::mouse();
         caps.name = Some("Apple SPI Trackpad");
         caps.vendor_id = 0x05ac;
         assert!(
             !caps.is_hookable(),
-            "foreign vendors must never be exclusively grabbed"
+            "Apple hardware must never be exclusively grabbed"
         );
-        caps.name = Some("Generic USB Mouse");
-        caps.vendor_id = 0x1234;
+        caps.name = Some("Zero Vendor Pointer");
+        caps.vendor_id = 0x0000;
         assert!(!caps.is_hookable());
+        caps.name = Some("BT5.0 Mouse");
+        caps.vendor_id = 0x1235;
+        assert!(caps.is_hookable());
     }
 
     #[test]
@@ -1193,7 +1177,7 @@ mod tests {
     #[test]
     fn dispatched_buttons_name_their_source_and_stay_remappable() {
         let source = EventDevice {
-            vendor_id: Some(LOGITECH_VENDOR_ID),
+            vendor_id: Some(crate::LOGITECH_VENDOR_ID),
             product_id: Some(0xb02a),
             product_name: None,
         };

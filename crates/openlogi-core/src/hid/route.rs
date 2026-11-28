@@ -20,6 +20,11 @@
 use std::fmt;
 
 pub use openlogi_device_registry::LOGITECH_VENDOR_ID;
+pub use openlogi_device_registry::generic_mouse::{
+    GENERIC_MOUSE_DRIVER_ID, HID_USAGE_MOUSE, HID_USAGE_PAGE_GENERIC_DESKTOP,
+    is_excluded_mouse_name, is_excluded_mouse_vendor, is_generic_hid_mouse,
+    is_remappable_mouse_source, is_trackpad_or_touch_name,
+};
 pub use openlogi_device_registry::keypad::KeypadDescriptor;
 use openlogi_device_registry::keypad::find_keypad;
 pub use openlogi_device_registry::receiver::{

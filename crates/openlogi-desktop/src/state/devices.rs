@@ -156,6 +156,23 @@ impl DeviceRecord {
         self.persistent
     }
 
+    /// Whether this record is a generic third-party HID mouse handled through
+    /// the OS input hook rather than Logitech's HID++ protocol.
+    #[must_use]
+    pub fn is_generic_mouse(&self) -> bool {
+        self.driver_id.as_deref() == Some(openlogi_core::hid::GENERIC_MOUSE_DRIVER_ID)
+    }
+
+    /// Whether this record talks to a HID++ device (as opposed to a standalone
+    /// raw-HID driver such as Litra, G600, or a generic third-party mouse, or a
+    /// UVC camera).
+    #[must_use]
+    pub fn is_hidpp(&self) -> bool {
+        self.driver_id.is_none()
+            && !matches!(self.kind, DeviceKind::Camera)
+            && !matches!(self.route, Some(DeviceRoute::RawHid { .. }))
+    }
+
     /// Key used to reconcile this live source across inventory snapshots.
     ///
     /// HID++ devices use [`Self::config_key`]. Cameras may share a model-scoped

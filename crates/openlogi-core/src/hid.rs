@@ -41,9 +41,11 @@ pub use pairing::{Click, PairingError, PasskeyMethod, ReceiverSelector};
 pub use pointer_speed::PointerSpeed;
 pub use report_rate::{ReportRate, ReportRateInfo};
 pub use route::{
-    DIRECT_DEVICE_INDEX, DeviceRoute, KeypadDescriptor, LOGITECH_VENDOR_ID, RECEIVERS,
-    ReceiverBrand, ReceiverDescriptor, ReceiverProtocol, find_receiver, is_receiver_pid,
-    receiver_display_name, speaks_unifying_protocol,
+    DIRECT_DEVICE_INDEX, DeviceRoute, GENERIC_MOUSE_DRIVER_ID, HID_USAGE_MOUSE,
+    HID_USAGE_PAGE_GENERIC_DESKTOP, KeypadDescriptor, LOGITECH_VENDOR_ID, RECEIVERS, ReceiverBrand,
+    ReceiverDescriptor, ReceiverProtocol, find_receiver, is_excluded_mouse_name,
+    is_excluded_mouse_vendor, is_generic_hid_mouse, is_receiver_pid, is_remappable_mouse_source,
+    is_trackpad_or_touch_name, receiver_display_name, speaks_unifying_protocol,
 };
 pub use scroll::{ScrollReportingTarget, ScrollWheelMode};
 pub use sidetone::SidetoneLevel;

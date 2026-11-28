@@ -82,13 +82,12 @@ pub struct EventDevice {
 }
 
 impl EventDevice {
-    /// Whether this looks like a trackpad/touchpad (must never be remapped).
+    /// Whether this looks like a trackpad/touchpad or Magic Mouse (must never be remapped).
     #[must_use]
     pub fn is_trackpad_like(&self) -> bool {
-        self.product_name.as_deref().is_some_and(|n| {
-            let n = n.to_ascii_lowercase();
-            n.contains("trackpad") || n.contains("touchpad") || n.contains("touch pad")
-        })
+        self.product_name
+            .as_deref()
+            .is_some_and(openlogi_core::hid::is_trackpad_or_touch_name)
     }
 
     /// Whether this is a Logitech product OpenLogi may remap buttons for.
@@ -232,16 +231,15 @@ impl Delivery {
 
 /// Whether the OS hook may suppress/remap a button event from this source.
 ///
-/// Fail-closed on macOS-style attribution: only a known Logitech non-trackpad
-/// source is remappable. Unknown / non-Logitech / trackpad sources always pass
-/// through so a wedged remap policy can never brick the system pointer.
+/// Fail-closed on macOS-style attribution: only known Logitech or standard
+/// third-party external mouse sources are remappable. Unknown, Apple/zero-VID,
+/// trackpad, Magic Mouse, and virtual sources always pass through so a wedged
+/// remap policy can never brick the system pointer.
 #[must_use]
 pub fn source_is_remappable(device: Option<&EventDevice>) -> bool {
-    match device {
-        Some(d) if d.is_trackpad_like() => false,
-        Some(d) => d.is_logitech(),
-        None => false,
-    }
+    device.is_some_and(|d| {
+        openlogi_core::hid::is_remappable_mouse_source(d.vendor_id, d.product_name.as_deref())
+    })
 }
 
 /// A keyboard event observed by the hook.

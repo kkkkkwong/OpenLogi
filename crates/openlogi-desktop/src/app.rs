@@ -138,11 +138,12 @@ impl DetailTab {
         if matches!(record.kind, DeviceKind::Camera) {
             tabs.push(Self::Camera);
         }
-        // A G-series mouse has no ReprogControls, but the OS hook still remaps
-        // its middle/back/forward, so it gets the panel too. The model draws
-        // only what such a mouse can deliver (#392, #730, #877).
+        // A G-series mouse or generic third-party HID mouse has no
+        // ReprogControls, but the OS hook still remaps its middle/back/forward,
+        // so it gets the panel too. The model draws only what such a mouse can
+        // deliver (#392, #730, #877).
         let gaming = GamingButtons::for_device(&record.model_key, Some(&caps)).is_some();
-        let buttons = caps.buttons || gaming;
+        let buttons = caps.buttons || gaming || record.is_generic_mouse();
         if buttons && can_show_mouse_model {
             tabs.push(Self::Buttons);
         }

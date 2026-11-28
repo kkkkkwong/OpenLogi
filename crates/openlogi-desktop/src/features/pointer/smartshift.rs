@@ -285,13 +285,17 @@ impl Render for SmartShiftPanel {
             .unwrap_or((None, SmartShiftLoad::Unknown));
         let write_status =
             AppState::try_read(cx).and_then(AppState::current_smartshift_write_status);
-        let reachable = AppState::try_read(cx)
+        let (reachable, is_hidpp) = AppState::try_read(cx)
             .and_then(AppState::current_record)
-            .is_some_and(|r| r.route.is_some());
+            .map_or((false, true), |r| (r.route.is_some(), r.is_hidpp()));
 
         let show_write_status = matches!(status, SmartShiftLoad::Ready(_));
         let content: AnyElement = match status {
             SmartShiftLoad::Ready(s) => self.ready_body(*s, window, cx).into_any_element(),
+            SmartShiftLoad::Loading | SmartShiftLoad::Unknown if !is_hidpp => {
+                status_line(tr!("pointer.this_device_does_not_support_smartshift"), pal)
+                    .into_any_element()
+            }
             SmartShiftLoad::Loading | SmartShiftLoad::Unknown if !reachable => {
                 status_line(tr!("pointer.device_offline_smartshift_is_unavailable"), pal)
                     .into_any_element()

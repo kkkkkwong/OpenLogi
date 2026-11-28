@@ -121,7 +121,9 @@ fn event_disposition_equality() {
     assert_ne!(EventDisposition::PassThrough, EventDisposition::Suppress);
 }
 
-/// Remap policy is fail-closed: only known Logitech non-trackpad sources.
+/// Remap policy is fail-closed: Logitech and standard third-party mice are
+/// remappable; trackpads, Magic Mouse, Apple/zero-VID, virtual, and
+/// unattributed sources are excluded.
 #[test]
 fn source_is_remappable_policy() {
     assert!(!source_is_remappable(None));
@@ -140,6 +142,13 @@ fn source_is_remappable_policy() {
     };
     assert!(!source_is_remappable(Some(&apple_mouse)));
 
+    let apple_bt = EventDevice {
+        vendor_id: Some(0x004c),
+        product_id: Some(0x0269),
+        product_name: Some("Magic Mouse 2".into()),
+    };
+    assert!(!source_is_remappable(Some(&apple_bt)));
+
     let logi = EventDevice {
         vendor_id: Some(LOGITECH_VENDOR_ID),
         product_id: Some(0xb034),
@@ -153,6 +162,27 @@ fn source_is_remappable_policy() {
         product_name: Some("Logitech USB Receiver".into()),
     };
     assert!(source_is_remappable(Some(&logi_by_name)));
+
+    let generic_bt = EventDevice {
+        vendor_id: Some(0x1235),
+        product_id: Some(0xaa22),
+        product_name: Some("BT5.0 Mouse".into()),
+    };
+    assert!(source_is_remappable(Some(&generic_bt)));
+
+    let unattributed_generic = EventDevice {
+        vendor_id: None,
+        product_id: None,
+        product_name: Some("BT5.0 Mouse".into()),
+    };
+    assert!(!source_is_remappable(Some(&unattributed_generic)));
+
+    let own_virtual = EventDevice {
+        vendor_id: Some(0x1234),
+        product_id: Some(0x5678),
+        product_name: Some("OpenLogi Virtual Keyboard".into()),
+    };
+    assert!(!source_is_remappable(Some(&own_virtual)));
 }
 
 /// On unsupported targets (not macOS, Linux, or Windows), `Hook::start`
