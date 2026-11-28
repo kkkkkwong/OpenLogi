@@ -629,6 +629,10 @@ fn g_key_slots_and_mode_keys() {
         "084d323a4b65794731",
     );
     assert_wire(&ButtonId::ModeKey(ModeKey::MacroRecord), "054b65794d52");
+    assert_wire(
+        &ButtonId::Extra(openlogi_core::binding::ExtraButton::new(6).expect("valid extra button")),
+        "07427574746f6e36",
+    );
 }
 
 #[test]
@@ -1275,17 +1279,18 @@ fn standalone_light_dtos_commands_and_errors() {
         light_capabilities: Some(capabilities),
         driver_id: "litra".into(),
         registry_model_id: Some("8c900".into()),
+        hid_button_count: None,
     };
 
     assert_wire(
         &standalone,
-        "fb6d04fb00c9fb43fffb02020d73657269616c3a676c6f772d310a4c6974726120476c6f7701044c6f67690106676c6f772d31000000000d010001010114fa010101fb8c0afb641964020000056c6974726101053863393030",
+        "fb6d04fb00c9fb43fffb02020d73657269616c3a676c6f772d310a4c6974726120476c6f7701044c6f67690106676c6f772d31000000000d010001010114fa010101fb8c0afb641964020000056c697472610105386339303000",
     );
     let mut legacy = standalone.clone();
     legacy.registry_model_id = None;
     assert_wire(
         &legacy,
-        "fb6d04fb00c9fb43fffb02020d73657269616c3a676c6f772d310a4c6974726120476c6f7701044c6f67690106676c6f772d31000000000d010001010114fa010101fb8c0afb641964020000056c6974726100",
+        "fb6d04fb00c9fb43fffb02020d73657269616c3a676c6f772d310a4c6974726120476c6f7701044c6f67690106676c6f772d31000000000d010001010114fa010101fb8c0afb641964020000056c697472610000",
     );
     assert_wire(&capabilities, "010114fa010101fb8c0afb641964020000");
     assert_wire(&brightness, "14fa0101");

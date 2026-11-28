@@ -271,6 +271,11 @@ async fn logitech_event(
         }
         DeviceEvent::Disconnected(id) => nodes.departed(&id).then_some(HotplugEvent::Disconnected),
     }
+
+    fn report_descriptor(&self, node: &NodeInfo) -> Option<Vec<u8>> {
+        let device = self.handle(node).ok()?;
+        super::descriptor::read_report_descriptor(&device.id)
+    }
 }
 
 /// [`RawWriter`] over an `async-hid` output-report writer.

@@ -43,7 +43,8 @@ windows-sys = { workspace = true, features = [
 ] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
-objc2-io-kit = { workspace = true, features = ["std", "hidsystem"] }
+objc2-core-foundation = { workspace = true, features = ["alloc", "CFBase", "CFData", "CFDictionary", "CFString"] }
+objc2-io-kit = { workspace = true, features = ["std", "hidsystem", "libc"] }
 
 [lints]
 workspace = true

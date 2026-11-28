@@ -222,6 +222,7 @@ impl Drop for SwIdLease {
 /// the condition is per-host, not per-open.
 static SW_ID_LOCK_FALLBACK_REPORTED: AtomicBool = AtomicBool::new(false);
 
+mod descriptor;
 mod hotplug;
 mod native;
 pub(crate) use native::{native_backend, recording_backend};

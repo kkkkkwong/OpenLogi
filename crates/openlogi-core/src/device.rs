@@ -752,6 +752,13 @@ pub struct StandaloneDevice {
     /// append-only GUI↔agent bincode wire format.
     #[serde(default)]
     pub registry_model_id: Option<String>,
+    /// Number of standard HID mouse buttons declared by a generic HID mouse's
+    /// report descriptor (`1..=16`). `None` for non-generic devices or when
+    /// the host backend does not expose report descriptors.
+    ///
+    /// Appended: crosses the append-only GUI↔agent bincode wire format.
+    #[serde(default)]
+    pub hid_button_count: Option<u8>,
 }
 
 impl StandaloneDevice {

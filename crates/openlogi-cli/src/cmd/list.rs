@@ -472,6 +472,7 @@ mod format_tests {
             light_capabilities: None,
             driver_id: "logitech-g600".into(),
             registry_model_id: None,
+            hid_button_count: None,
         };
 
         assert_eq!(

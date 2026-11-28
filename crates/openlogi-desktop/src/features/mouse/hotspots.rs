@@ -145,6 +145,52 @@ pub fn default_hotspots(thumbwheel: bool) -> Vec<Hotspot> {
     hotspots
 }
 
+/// Hotspot rect for one standard remappable button on a generic HID mouse
+/// (`MiddleClick`, `Back`, `Forward`, and extra buttons `6..=16`), authored on
+/// the `420×560` generic mouse canvas so every button count from 3 to 16 stays
+/// balanced across both sides without overlapping cards or crossing leaders.
+#[must_use]
+pub fn generic_mouse_hotspot(button: ButtonId) -> Option<Hotspot> {
+    let (x, y) = match button {
+        ButtonId::MiddleClick => (210., 90.), // center (238, 118)
+        ButtonId::Forward => (103., 204.),    // center (131, 232)
+        ButtonId::Back => (120., 278.),       // center (148, 306)
+        ButtonId::Extra(extra) => match extra.number() {
+            6 => (228., 164.),  // center (256, 192) — behind scroll wheel
+            7 => (124., 364.),  // center (152, 392) — lower thumb rest
+            8 => (100., 138.),  // center (128, 166) — upper left flank
+            9 => (288., 236.),  // center (316, 264) — upper right flank
+            10 => (292., 314.), // center (320, 342) — mid right flank
+            11 => (148., 44.),  // center (176, 72) — left-click outer edge
+            12 => (266., 68.),  // center (294, 96) — right-click outer edge
+            13 => (280., 396.), // center (308, 424) — lower right flank
+            14 => (148., 432.), // center (176, 460) — rear left contour
+            15 => (258., 464.), // center (286, 492) — rear right contour
+            16 => (210., 256.), // center (238, 284) — center palm seam
+            _ => return None,
+        },
+        _ => return None,
+    };
+    Some(Hotspot {
+        id: button.into(),
+        x,
+        y,
+        w: 56.,
+        h: 56.,
+    })
+}
+
+/// Build the fallback hotspots for a generic third-party HID mouse whose
+/// probed/bound buttons are `buttons`.
+#[must_use]
+pub fn generic_mouse_hotspots(buttons: &[ButtonId]) -> Vec<Hotspot> {
+    buttons
+        .iter()
+        .copied()
+        .filter_map(generic_mouse_hotspot)
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

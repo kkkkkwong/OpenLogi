@@ -177,6 +177,16 @@ pub trait HidBackend: Send + Sync {
     ///
     /// A backend may leave out nodes it knows belong to another vendor.
     fn watch(&self) -> Result<HotplugStream, BackendError>;
+
+    /// Raw USB/BLE HID Report Descriptor bytes for `node`, when the host
+    /// exposes them without opening the device.
+    ///
+    /// Used during standalone enumeration to discover how many standard HID
+    /// buttons a generic third-party mouse declares. Backends without report
+    /// descriptors (scripted tests, wasm, Windows) keep the default `None`.
+    fn report_descriptor(&self, _node: &NodeInfo) -> Option<Vec<u8>> {
+        None
+    }
 }
 
 /// Carries a backend failure across the IPC boundary as text.

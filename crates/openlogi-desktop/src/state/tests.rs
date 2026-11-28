@@ -134,6 +134,7 @@ fn superseded_litra_light() -> StandaloneDevice {
         }),
         driver_id: "litra".into(),
         registry_model_id: Some("8c900".into()),
+        hid_button_count: None,
     }
 }
 

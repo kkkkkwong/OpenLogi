@@ -6,6 +6,7 @@ use openlogi_core::device::{Capabilities, DeviceKind, RawDeviceAddress, Standalo
 use openlogi_device_registry::g600::{G600_DRIVER_ID, G600_NAME, matches_g600};
 use openlogi_device_registry::generic_mouse::{
     GENERIC_MOUSE_DRIVER_ID, HID_USAGE_PAGE_GENERIC_DESKTOP, is_generic_hid_mouse,
+    parse_hid_mouse_descriptor,
 };
 use openlogi_device_registry::headset::{GAMING_HEADSET_DRIVER_ID, find_gaming_headset};
 use openlogi_device_registry::litra::find_litra;
@@ -26,12 +27,21 @@ pub async fn enumerate_standalone(
     backend: &dyn HidBackend,
 ) -> Result<Vec<StandaloneDevice>, InventoryError> {
     let nodes = backend.enumerate().await?;
-    let devices = collect_standalone_devices(&nodes);
+    let devices =
+        collect_standalone_devices_with_descriptors(&nodes, |node| backend.report_descriptor(node));
     validate_no_ambiguous_nodes(&devices)?;
     Ok(devices)
 }
 
+#[cfg(test)]
 fn collect_standalone_devices(nodes: &[crate::backend::NodeInfo]) -> Vec<StandaloneDevice> {
+    collect_standalone_devices_with_descriptors(nodes, |_| None)
+}
+
+fn collect_standalone_devices_with_descriptors(
+    nodes: &[crate::backend::NodeInfo],
+    mut read_descriptor: impl FnMut(&crate::backend::NodeInfo) -> Option<Vec<u8>>,
+) -> Vec<StandaloneDevice> {
     // Track OS HID nodes whose primary (first-listed) collection is a Keyboard
     // (0x0001/0x0006). Keyboards with mouse-key or macro support (such as BLE
     // mechanical keyboards or QMK/VIA boards) expose a secondary mouse usage
@@ -50,11 +60,16 @@ fn collect_standalone_devices(nodes: &[crate::backend::NodeInfo]) -> Vec<Standal
     let devices: Vec<_> = nodes
         .iter()
         .filter_map(|device| {
-            let standalone = standalone_device(device)?;
-            if standalone.driver_id == GENERIC_MOUSE_DRIVER_ID
-                && keyboard_primary_nodes.contains(&device.id)
-            {
-                return None;
+            let mut standalone = standalone_device(device)?;
+            if standalone.driver_id == GENERIC_MOUSE_DRIVER_ID {
+                if keyboard_primary_nodes.contains(&device.id) {
+                    return None;
+                }
+                if let Some(raw) = read_descriptor(device)
+                    && let Some(parsed) = parse_hid_mouse_descriptor(&raw)
+                {
+                    standalone.hid_button_count = Some(parsed.button_count);
+                }
             }
             Some(standalone)
         })
@@ -89,6 +104,7 @@ pub(super) fn standalone_device(device: &crate::backend::NodeInfo) -> Option<Sta
             light_capabilities: Some(litra_capabilities(descriptor.model)),
             driver_id: descriptor.driver_id.to_owned(),
             registry_model_id: Some(descriptor.registry_model_id.to_owned()),
+            hid_button_count: None,
         });
     }
 
@@ -116,6 +132,7 @@ pub(super) fn standalone_device(device: &crate::backend::NodeInfo) -> Option<Sta
             light_capabilities: None,
             driver_id: GAMING_HEADSET_DRIVER_ID.to_owned(),
             registry_model_id: Some(descriptor.registry_model_id.to_owned()),
+            hid_button_count: None,
         });
     }
 
@@ -145,6 +162,7 @@ pub(super) fn standalone_device(device: &crate::backend::NodeInfo) -> Option<Sta
             light_capabilities: None,
             driver_id: G600_DRIVER_ID.to_owned(),
             registry_model_id: None,
+            hid_button_count: None,
         });
     }
 
@@ -199,6 +217,7 @@ fn generic_mouse_device(device: &crate::backend::NodeInfo) -> Option<StandaloneD
         light_capabilities: None,
         driver_id: GENERIC_MOUSE_DRIVER_ID.to_owned(),
         registry_model_id: None,
+        hid_button_count: None,
     })
 }
 
@@ -209,23 +228,38 @@ fn generic_mouse_device(device: &crate::backend::NodeInfo) -> Option<StandaloneD
 /// must collapse to one entry rather than failing enumeration with
 /// [`InventoryError::AmbiguousRawDevice`].
 fn dedup_generic_mice(devices: Vec<StandaloneDevice>) -> Vec<StandaloneDevice> {
-    let mut seen = HashSet::new();
-    devices
-        .into_iter()
-        .filter(|device| {
-            if device.driver_id != GENERIC_MOUSE_DRIVER_ID {
-                return true;
-            }
-            let address = &device.address;
-            seen.insert((
-                address.vendor_id,
-                address.product_id,
-                address.usage_page,
-                address.usage_id,
-                address.identity.clone(),
-            ))
-        })
-        .collect()
+    let mut index_by_key: HashMap<(u16, u16, u16, u16, String), usize> = HashMap::new();
+    let mut deduped: Vec<StandaloneDevice> = Vec::with_capacity(devices.len());
+    for device in devices {
+        if device.driver_id != GENERIC_MOUSE_DRIVER_ID {
+            deduped.push(device);
+            continue;
+        }
+        let key = (
+            device.address.vendor_id,
+            device.address.product_id,
+            device.address.usage_page,
+            device.address.usage_id,
+            device.address.identity.clone(),
+        );
+        if let Some(&existing_idx) = index_by_key.get(&key) {
+            // Keep the highest probed button count when duplicate mouse
+            // interfaces collapse into one record.
+            let merged = match (
+                deduped[existing_idx].hid_button_count,
+                device.hid_button_count,
+            ) {
+                (Some(a), Some(b)) => Some(a.max(b)),
+                (Some(a), None) | (None, Some(a)) => Some(a),
+                (None, None) => None,
+            };
+            deduped[existing_idx].hid_button_count = merged;
+        } else {
+            index_by_key.insert(key, deduped.len());
+            deduped.push(device);
+        }
+    }
+    deduped
 }
 
 /// Reject multiple nodes that the route cannot distinguish safely.
@@ -483,6 +517,7 @@ mod tests {
             light_capabilities: None,
             driver_id: "litra".into(),
             registry_model_id: None,
+            hid_button_count: None,
         }
     }
 

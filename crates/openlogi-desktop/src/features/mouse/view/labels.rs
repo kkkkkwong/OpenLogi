@@ -244,6 +244,27 @@ struct LabelTrigger {
     view: Entity<MouseModelView>,
 }
 
+/// Localized display name for a physical mouse button, formatting dynamic
+/// extra HID buttons (`Button 6..16` / `按键 6..16`) without requiring
+/// per-number locale keys.
+pub(in crate::features::mouse) fn button_display_name(button: ButtonId) -> SharedString {
+    if let ButtonId::Extra(extra) = button {
+        if rust_i18n::locale().starts_with("zh") {
+            return format!("按键 {}", extra.number()).into();
+        }
+        return format!("Button {}", extra.number()).into();
+    }
+    tr!(button.translation_key())
+}
+
+/// Localized display name for any diagram control target.
+pub(in crate::features::mouse) fn control_display_name(control: MouseControlId) -> SharedString {
+    match control {
+        MouseControlId::Button(button) => button_display_name(button),
+        MouseControlId::ThumbwheelRotation => tr!(control.translation_key()),
+    }
+}
+
 impl RenderOnce for LabelTrigger {
     fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
         let highlighted = self.highlighted || self.selected;
@@ -262,7 +283,7 @@ impl RenderOnce for LabelTrigger {
         // customised bindings use the same neutral value colour; only the
         // actively highlighted control takes the accent.
         let binding_description = self.binding.text.clone();
-        let button_name = tr!(self.label.id.translation_key());
+        let button_name = control_display_name(self.label.id);
         BaseButton::new(self.id)
             .selected(selected)
             .accessibility_label(tr!("actions.bind_control", name => button_name.clone()))

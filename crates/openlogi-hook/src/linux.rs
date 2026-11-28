@@ -479,6 +479,11 @@ fn key_to_button(key: KeyCode) -> Option<ButtonId> {
         KeyCode::BTN_FORWARD | KeyCode::BTN_EXTRA => Some(ButtonId::Forward),
         // BTN_TASK is the closest generic match for a mode/DPI toggle button.
         KeyCode::BTN_TASK => Some(ButtonId::DpiToggle),
+        // Extra standard HID mouse buttons beyond BTN_TASK (Linux input codes 0x118..=0x11f).
+        other if (0x118..=0x11f).contains(&other.0) => u8::try_from(other.0 - 0x118 + 6)
+            .ok()
+            .and_then(openlogi_core::binding::ExtraButton::new)
+            .map(ButtonId::Extra),
         _ => None,
     }
 }

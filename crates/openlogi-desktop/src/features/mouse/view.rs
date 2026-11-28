@@ -15,7 +15,9 @@ use gpui_kit::component::{
     input::{InputEvent, InputState},
     v_flex,
 };
-use openlogi_core::binding::{Action, ButtonId, GamingLayout, GestureDirection};
+use openlogi_core::binding::{
+    Action, ButtonId, GamingLayout, GestureDirection, generic_mouse_buttons,
+};
 
 use super::editor_mode::{EditorMode, PickerDrafts};
 use super::force_sensing::{ForceSensingFacts, ForceSensingSlider, PressForce};
@@ -23,7 +25,7 @@ use super::geometry::{
     LABEL_H, LabelDistribution, asset_dimensions_for_png, asset_has_button_labels,
     asset_hotspots_for_png, fallback_hotspots, labels_fit, labels_from_hotspots, side_view_width,
 };
-use super::hotspots::{Hotspot, MOUSE_MODEL_SIZE, MouseControlId};
+use super::hotspots::{Hotspot, MOUSE_MODEL_SIZE, MouseControlId, generic_mouse_hotspots};
 use super::inspector::{
     ActionPickerContext, BindingInspectorData, ShortcutError, binding_inspector,
 };
@@ -76,7 +78,11 @@ fn held_actions(offer_gshift: bool) -> &'static [Action] {
 const MODEL_VERTICAL_RESERVE: f32 = 154.;
 
 mod labels;
-use labels::{CardSize, MAX_VALUE_LINES, ValueMetrics, binding_label_for_control, label_control};
+pub(super) use labels::button_display_name;
+use labels::{
+    CardSize, MAX_VALUE_LINES, ValueMetrics, binding_label_for_control, control_display_name,
+    label_control,
+};
 /// Floor for the scaled model height. Below this the evenly-slotted side labels
 /// (≈[`LABEL_H`](super::geometry::LABEL_H) each) start to overlap; the window's minimum height is sized to
 /// keep the viewport above [`MODEL_VERTICAL_RESERVE`] + this.
@@ -95,6 +101,9 @@ const MODEL_MIN_CONTENT_W: f32 = 200.;
 struct MouseWorkspaceData<'a> {
     asset: Option<&'a ResolvedAsset>,
     layout: Option<&'static GamingLayout>,
+    /// Probed + configured remappable buttons for a generic third-party HID
+    /// mouse (`None` for Logitech HID++ devices).
+    generic_buttons: Option<Vec<ButtonId>>,
     active: Option<MouseControlId>,
     bindings: &'a BTreeMap<ButtonId, Action>,
     gesture_maps: &'a BTreeMap<ButtonId, BTreeMap<GestureDirection, Action>>,
@@ -111,52 +120,86 @@ struct MouseWorkspaceData<'a> {
     hidden_actions: &'static [Action],
 }
 
+/// Effective remappable buttons for a generic third-party HID mouse: the
+/// report-descriptor probed set unioned with any extra standard buttons that
+/// already have stored bindings, gesture maps, or live presses.
+fn generic_mouse_control_list(
+    hid_button_count: Option<u8>,
+    bindings: &BTreeMap<ButtonId, Action>,
+    gesture_maps: &BTreeMap<ButtonId, BTreeMap<GestureDirection, Action>>,
+    active: Option<MouseControlId>,
+) -> Vec<ButtonId> {
+    let mut buttons = generic_mouse_buttons(hid_button_count);
+    let mut extras: BTreeSet<ButtonId> = bindings
+        .keys()
+        .chain(gesture_maps.keys())
+        .copied()
+        .filter(|b| matches!(b, ButtonId::Extra(_)))
+        .collect();
+    if let Some(MouseControlId::Button(b @ ButtonId::Extra(_))) = active {
+        extras.insert(b);
+    }
+    for extra in extras {
+        if !buttons.contains(&extra) {
+            buttons.push(extra);
+        }
+    }
+    buttons
+}
+
 impl<'a> MouseWorkspaceData<'a> {
     fn read(cx: &'a App) -> Option<Self> {
-        AppState::try_read(cx).map(|state| Self {
-            asset: state
-                .current_record()
-                .and_then(|record| record.asset.as_ref()),
-            layout: state.current_button_layout(),
-            active: state
+        AppState::try_read(cx).map(|state| {
+            let record = state.current_record();
+            let active = state
                 .active_button()
-                .map(MouseControlId::from_active_button),
-            bindings: state.button_bindings(),
-            gesture_maps: state.gesture_bindings(),
-            glow: state
-                .current_record()
-                .and_then(|record| keyboard_glow(state, record)),
-            thumbwheel: state
-                .current_record()
-                .and_then(|record| record.capabilities)
-                .is_some_and(|capabilities| capabilities.thumbwheel),
-            dpi_gestures: state
-                .current_record()
-                .and_then(|record| record.capabilities)
-                .is_some_and(|capabilities| capabilities.dpi_gestures),
-            virtual_thumbwheel: state
-                .current_record()
-                .and_then(|record| record.capabilities)
-                .is_some_and(|capabilities| capabilities.virtual_thumbwheel),
-            wheel_hold: state.wheel_hold_buttons(),
-            editing_app: if state.binding_layer() == BindingLayer::GShift {
-                Some(tr!("actions.g_shift").to_string())
-            } else {
-                state.editing_app().map(|app| profile_name(state, app))
-            },
-            overridden: state.editing_app_overrides(),
-            extra_actions: held_actions(
-                state.current_gaming_layout().is_some()
-                    && state.binding_layer() == BindingLayer::Normal,
-            ),
-            hidden_actions: if state
-                .current_record()
-                .is_none_or(crate::app::offers_actions_ring)
-            {
-                &[]
-            } else {
-                NO_ACTIONS_RING
-            },
+                .map(MouseControlId::from_active_button);
+            let bindings = state.button_bindings();
+            let gesture_maps = state.gesture_bindings();
+            let generic_buttons = record
+                .filter(|record| record.is_generic_mouse())
+                .map(|record| {
+                    generic_mouse_control_list(
+                        record.hid_button_count,
+                        bindings,
+                        gesture_maps,
+                        active,
+                    )
+                });
+            Self {
+                asset: record.and_then(|record| record.asset.as_ref()),
+                layout: state.current_button_layout(),
+                generic_buttons,
+                active,
+                bindings,
+                gesture_maps,
+                glow: record.and_then(|record| keyboard_glow(state, record)),
+                thumbwheel: record
+                    .and_then(|record| record.capabilities)
+                    .is_some_and(|capabilities| capabilities.thumbwheel),
+                dpi_gestures: record
+                    .and_then(|record| record.capabilities)
+                    .is_some_and(|capabilities| capabilities.dpi_gestures),
+                virtual_thumbwheel: record
+                    .and_then(|record| record.capabilities)
+                    .is_some_and(|capabilities| capabilities.virtual_thumbwheel),
+                wheel_hold: state.wheel_hold_buttons(),
+                editing_app: if state.binding_layer() == BindingLayer::GShift {
+                    Some(tr!("actions.g_shift").to_string())
+                } else {
+                    state.editing_app().map(|app| profile_name(state, app))
+                },
+                overridden: state.editing_app_overrides(),
+                extra_actions: held_actions(
+                    state.current_gaming_layout().is_some()
+                        && state.binding_layer() == BindingLayer::Normal,
+                ),
+                hidden_actions: if record.is_none_or(crate::app::offers_actions_ring) {
+                    &[]
+                } else {
+                    NO_ACTIONS_RING
+                },
+            }
         })
     }
 
@@ -168,6 +211,7 @@ impl<'a> MouseWorkspaceData<'a> {
         Self {
             asset: None,
             layout: None,
+            generic_buttons: None,
             active: None,
             bindings: &NO_BINDINGS,
             gesture_maps: &NO_GESTURE_MAPS,
@@ -417,6 +461,7 @@ impl MouseModelView {
         &self,
         asset: Option<&ResolvedAsset>,
         layout: Option<&GamingLayout>,
+        generic_buttons: Option<&[ButtonId]>,
         thumbwheel: bool,
         value: impl Fn(MouseControlId) -> SharedString,
         window: &Window,
@@ -429,7 +474,7 @@ impl MouseModelView {
             )
         });
         let values = ValueMetrics::measure(
-            model_hotspots(asset, layout, thumbwheel, MOUSE_MODEL_SIZE)
+            model_hotspots(asset, layout, generic_buttons, thumbwheel, MOUSE_MODEL_SIZE)
                 .into_iter()
                 .map(|hotspot| value(hotspot.id)),
             window,
@@ -437,6 +482,7 @@ impl MouseModelView {
         model_layout(
             asset,
             layout,
+            generic_buttons,
             size(f32::from(room.width), f32::from(room.height)),
             f32::from(viewport.width),
             thumbwheel,
@@ -551,6 +597,7 @@ impl Render for MouseModelView {
         let MouseWorkspaceData {
             asset,
             layout,
+            generic_buttons,
             active,
             bindings,
             gesture_maps,
@@ -585,7 +632,14 @@ impl Render for MouseModelView {
             card,
             hotspots,
             labels,
-        } = self.fitted_layout(asset, layout, thumbwheel, value, window);
+        } = self.fitted_layout(
+            asset,
+            layout,
+            generic_buttons.as_deref(),
+            thumbwheel,
+            value,
+            window,
+        );
 
         let selected = self.mode.control();
         let highlight = self.hovered.or(active).or(selected);
@@ -742,6 +796,7 @@ struct ModelLayout {
 fn model_layout(
     asset: Option<&ResolvedAsset>,
     layout: Option<&GamingLayout>,
+    generic_buttons: Option<&[ButtonId]>,
     room: Size<f32>,
     viewport_w: f32,
     thumbwheel: bool,
@@ -764,7 +819,13 @@ fn model_layout(
     };
     let max_image_w = (content_w - left_gutter - right_gutter).max(MODEL_MIN_CONTENT_W / 2.);
     let (mouse_w, mouse_h) = model_size(asset, target_h, max_image_w);
-    let hotspots = model_hotspots(asset, layout, thumbwheel, (mouse_w, mouse_h));
+    let hotspots = model_hotspots(
+        asset,
+        layout,
+        generic_buttons,
+        thumbwheel,
+        (mouse_w, mouse_h),
+    );
     let card = card_size(card_w, values, hotspots.len(), label_distribution, room_h);
     let labels = if has_labels {
         labels_from_hotspots(
@@ -867,6 +928,7 @@ fn model_size(asset: Option<&ResolvedAsset>, target_h: f32, max_w: f32) -> (f32,
 fn model_hotspots(
     asset: Option<&ResolvedAsset>,
     layout: Option<&GamingLayout>,
+    generic_buttons: Option<&[ButtonId]>,
     thumbwheel: bool,
     (w, h): (f32, f32),
 ) -> Vec<Hotspot> {
@@ -874,8 +936,11 @@ fn model_hotspots(
         asset_hotspots_for_png(a, layout, w, h)
     } else {
         let scale = w / MOUSE_MODEL_SIZE.0;
-        fallback_hotspots(layout, thumbwheel)
-            .into_iter()
+        let base = match generic_buttons {
+            Some(buttons) => generic_mouse_hotspots(buttons),
+            None => fallback_hotspots(layout, thumbwheel),
+        };
+        base.into_iter()
             .map(|hs| Hotspot {
                 x: hs.x * scale,
                 y: hs.y * scale,
@@ -1045,7 +1110,7 @@ impl RenderOnce for HotspotTrigger {
             .selected(selected)
             .accessibility_label(tr!(
                 "actions.bind_control",
-                name => tr!(btn.translation_key())
+                name => control_display_name(btn)
             ))
             .aria_selected(selected)
             .flex()

@@ -15,8 +15,8 @@ use crate::{ButtonId, KeyEvent, KeyModifiers, MouseEvent, ScrollDelta};
 
 /// Translate a raw OS button number to a [`ButtonId`].
 ///
-/// Logi's convention: button 0 = left, 1 = right, 2 = middle, 3 = back,
-/// 4 = forward. Numbers ≥5 don't map to a `ButtonId` we track.
+/// Logi/macOS convention: button 0 = left, 1 = right, 2 = middle, 3 = back,
+/// 4 = forward, and 5..=15 map to extra standard HID mouse buttons 6..=16.
 fn button_number_to_id(n: i64) -> Option<ButtonId> {
     match n {
         0 => Some(ButtonId::LeftClick),
@@ -24,6 +24,10 @@ fn button_number_to_id(n: i64) -> Option<ButtonId> {
         2 => Some(ButtonId::MiddleClick),
         3 => Some(ButtonId::Back),
         4 => Some(ButtonId::Forward),
+        5..=15 => u8::try_from(n + 1)
+            .ok()
+            .and_then(openlogi_core::binding::ExtraButton::new)
+            .map(ButtonId::Extra),
         _ => None,
     }
 }
@@ -444,5 +448,26 @@ mod tests {
             resolve_button_source(None, ButtonId::MiddleClick, false),
             Some(other)
         );
+    }
+
+    #[test]
+    fn button_numbers_beyond_five_map_to_extra_buttons() {
+        use super::button_number_to_id;
+        use openlogi_core::binding::ExtraButton;
+        assert_eq!(button_number_to_id(0), Some(ButtonId::LeftClick));
+        assert_eq!(button_number_to_id(1), Some(ButtonId::RightClick));
+        assert_eq!(button_number_to_id(2), Some(ButtonId::MiddleClick));
+        assert_eq!(button_number_to_id(3), Some(ButtonId::Back));
+        assert_eq!(button_number_to_id(4), Some(ButtonId::Forward));
+        assert_eq!(
+            button_number_to_id(5),
+            Some(ButtonId::Extra(ExtraButton::new(6).unwrap()))
+        );
+        assert_eq!(
+            button_number_to_id(15),
+            Some(ButtonId::Extra(ExtraButton::new(16).unwrap()))
+        );
+        assert_eq!(button_number_to_id(16), None);
+        assert_eq!(button_number_to_id(-1), None);
     }
 }

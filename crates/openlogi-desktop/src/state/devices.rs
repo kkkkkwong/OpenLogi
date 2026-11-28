@@ -82,6 +82,9 @@ pub struct DeviceRecord {
     pub driver_id: Option<String>,
     /// Model-level asset registry identity for standalone devices.
     pub registry_model_id: Option<String>,
+    /// Number of physical buttons declared by a generic HID mouse's report
+    /// descriptor (`1..=16`), when probed on connect.
+    pub hid_button_count: Option<u8>,
     pub route: Option<DeviceRoute>,
     /// Marketed family of the receiver behind `route`, kept separate from the
     /// Unifying-compatible protocol used to address Nano and Lightspeed slots.
@@ -378,6 +381,7 @@ fn paired_record(
         unit_id,
         driver_id: None,
         registry_model_id: None,
+        hid_button_count: None,
         route,
         receiver_brand,
         capture_id: None,
@@ -575,6 +579,7 @@ fn camera_record(camera: &Camera, resolver: &AssetResolver) -> DeviceRecord {
         unit_id: [0; 4],
         driver_id: None,
         registry_model_id: None,
+        hid_button_count: None,
         route: None,
         receiver_brand: None,
         capture_id: Some(camera.unique_id.clone()),
@@ -657,6 +662,7 @@ fn append_standalone(
             unit_id: device.unit_id,
             driver_id: Some(device.driver_id.clone()),
             registry_model_id: device.registry_model_id.clone(),
+            hid_button_count: device.hid_button_count,
             route,
             receiver_brand: None,
             capture_id: None,
@@ -860,6 +866,7 @@ fn offline_record(
         unit_id: [0; 4],
         driver_id: identity.driver_id.clone(),
         registry_model_id: identity.registry_model_id.clone(),
+        hid_button_count: None,
         route: None,
         receiver_brand: None,
         capture_id: None,
@@ -923,6 +930,7 @@ pub(super) fn adopt_transient_record(known: &DeviceRecord, live: DeviceRecord) -
         registry_model_id: live
             .registry_model_id
             .or_else(|| known.registry_model_id.clone()),
+        hid_button_count: live.hid_button_count.or(known.hid_button_count),
         route: live.route,
         // The family names the receiver behind `route`, so it travels with it.
         receiver_brand: live.receiver_brand,
@@ -1029,6 +1037,7 @@ fn demo_keyboard() -> DeviceRecord {
         unit_id: [0; 4],
         driver_id: None,
         registry_model_id: None,
+        hid_button_count: None,
         route: None,
         receiver_brand: None,
         capture_id: None,

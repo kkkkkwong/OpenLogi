@@ -6225,6 +6225,7 @@ dependencies = [
  "futures-concurrency",
  "futures-lite",
  "image",
+ "objc2-core-foundation",
  "objc2-io-kit",
  "openlogi-async-hid",
  "openlogi-core",

@@ -301,6 +301,7 @@ mod tests {
                 unit_id: [0; 4],
                 driver_id: None,
                 registry_model_id: None,
+                hid_button_count: None,
                 route: None,
                 receiver_brand: None,
                 capture_id: None,

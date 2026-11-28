@@ -117,6 +117,87 @@ pub enum ButtonId {
     /// (HID++ `0x8020`) or MR (`0x8030`). OpenLogi only listens to them; their
     /// bindings run when the cluster is set to nine independent keys.
     ModeKey(ModeKey),
+    /// An extra standard HID mouse button beyond the 5-button baseline
+    /// (1-based HID button number `6..=16`, e.g. macOS `buttonNumber` `5..=15`).
+    /// Appended last to preserve enum declaration order.
+    Extra(ExtraButton),
+}
+
+/// One extra standard HID mouse button (`6..=16`, 1-based HID button number).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct ExtraButton(u8);
+
+impl ExtraButton {
+    /// Lowest extra HID button number (after Left=1, Right=2, Middle=3, Back=4, Forward=5).
+    pub const MIN: u8 = 6;
+    /// Highest extra HID button number modeled by OpenLogi.
+    pub const MAX: u8 = 16;
+
+    /// Construct an extra mouse button for 1-based HID button `number` in `6..=16`.
+    #[must_use]
+    pub const fn new(number: u8) -> Option<Self> {
+        if number >= Self::MIN && number <= Self::MAX {
+            Some(Self(number))
+        } else {
+            None
+        }
+    }
+
+    /// The 1-based HID button number (`6..=16`).
+    #[must_use]
+    pub const fn number(self) -> u8 {
+        self.0
+    }
+
+    /// The persisted `config.toml` key (e.g. `"Button6"`).
+    #[must_use]
+    pub fn config_name(self) -> Cow<'static, str> {
+        Cow::Owned(format!("Button{}", self.0))
+    }
+
+    /// The inverse of [`Self::config_name`].
+    #[must_use]
+    pub fn from_config_name(name: &str) -> Option<Self> {
+        let digits = name.strip_prefix("Button")?;
+        if digits.is_empty()
+            || !digits.bytes().all(|b| b.is_ascii_digit())
+            || digits.starts_with('0')
+        {
+            return None;
+        }
+        digits.parse::<u8>().ok().and_then(Self::new)
+    }
+
+    /// Human-readable label (e.g. `"Button 6"`).
+    #[must_use]
+    pub fn label(self) -> Cow<'static, str> {
+        Cow::Owned(format!("Button {}", self.0))
+    }
+}
+
+/// Remappable OS-hook buttons for a generic HID mouse declaring `button_count`
+/// physical buttons (1-based HID count; `None` falls back to the 5-button
+/// baseline `[MiddleClick, Back, Forward]`). Primary Left/Right clicks are
+/// omitted by policy.
+#[must_use]
+pub fn generic_mouse_buttons(button_count: Option<u8>) -> Vec<ButtonId> {
+    let count = button_count.unwrap_or(5).min(ExtraButton::MAX);
+    let mut buttons = Vec::new();
+    if count >= 3 {
+        buttons.push(ButtonId::MiddleClick);
+    }
+    if count >= 4 {
+        buttons.push(ButtonId::Back);
+    }
+    if count >= 5 {
+        buttons.push(ButtonId::Forward);
+    }
+    for number in ExtraButton::MIN..=count {
+        if let Some(extra) = ExtraButton::new(number) {
+            buttons.push(ButtonId::Extra(extra));
+        }
+    }
+    buttons
 }
 
 impl ButtonId {
@@ -206,18 +287,18 @@ impl ButtonId {
     pub fn is_os_hook_button(self) -> bool {
         matches!(
             self,
-            ButtonId::MiddleClick | ButtonId::Back | ButtonId::Forward
+            ButtonId::MiddleClick | ButtonId::Back | ButtonId::Forward | ButtonId::Extra(_)
         )
     }
 
     /// Whether this button may use the OS hook's hold-and-swipe gesture path.
-    /// Middle, Back, and Forward are eligible controls. Wheel rotation and
-    /// tilt remain single-action controls.
+    /// Middle, Back, Forward, and extra standard HID mouse buttons are eligible
+    /// controls. Wheel rotation and tilt remain single-action controls.
     #[must_use]
     pub fn is_os_hook_gesture_source(self) -> bool {
         matches!(
             self,
-            ButtonId::MiddleClick | ButtonId::Back | ButtonId::Forward
+            ButtonId::MiddleClick | ButtonId::Back | ButtonId::Forward | ButtonId::Extra(_)
         )
     }
 
@@ -303,7 +384,11 @@ impl ButtonId {
             // in this table; see [`GridKey::config_name`],
             // [`Cid::config_name`], [`GKeySlot::config_name`] and
             // [`ModeKey::config_name`].
-            ButtonId::Grid(_) | ButtonId::Control(_) | ButtonId::GKey(_) | ButtonId::ModeKey(_) => {
+            ButtonId::Grid(_)
+            | ButtonId::Control(_)
+            | ButtonId::GKey(_)
+            | ButtonId::ModeKey(_)
+            | ButtonId::Extra(_) => {
                 return None;
             }
         })
@@ -317,6 +402,7 @@ impl ButtonId {
             ButtonId::Grid(slot) => slot.config_name(),
             ButtonId::GKey(slot) => slot.config_name(),
             ButtonId::ModeKey(key) => Cow::Borrowed(key.config_name()),
+            ButtonId::Extra(extra) => extra.config_name(),
             other => Cow::Borrowed(other.unit_name().unwrap_or_default()),
         }
     }
@@ -346,6 +432,7 @@ impl ButtonId {
             ButtonId::Control(cid) => return cid.label(),
             ButtonId::GKey(slot) => return slot.label(),
             ButtonId::ModeKey(key) => key.label(),
+            ButtonId::Extra(extra) => return extra.label(),
         })
     }
 
@@ -377,6 +464,9 @@ impl ButtonId {
             // Like a grid key's page, the profile is shown beside the key.
             ButtonId::GKey(slot) => slot.key.translation_key(),
             ButtonId::ModeKey(key) => key.translation_key(),
+            // Callers formatting user-visible button names use `ExtraButton::number`
+            // directly; keep a valid catalog key as fallback.
+            ButtonId::Extra(_) => "device.mouse",
         }
     }
 }
@@ -693,6 +783,7 @@ impl FromStr for ButtonId {
             .or_else(|| GridSlot::from_config_name(name).map(Self::Grid))
             .or_else(|| GKeySlot::from_config_name(name).map(Self::GKey))
             .or_else(|| ModeKey::from_config_name(name).map(Self::ModeKey))
+            .or_else(|| ExtraButton::from_config_name(name).map(Self::Extra))
             .or_else(|| Cid::from_config_name(name).map(ButtonId::Control))
             .ok_or_else(|| ParseButtonIdError(name.to_owned()))
     }

@@ -1024,4 +1024,49 @@ mod tests {
         let expected = (300. - bbox_w) / 2. + 0.25 * bbox_w;
         assert!((cx - expected).abs() < 1., "cx={cx}");
     }
+
+    #[test]
+    fn generic_mouse_hotspots_keep_clean_layout_for_every_button_count() {
+        use crate::features::mouse::hotspots::generic_mouse_hotspots;
+        use openlogi_core::binding::generic_mouse_buttons;
+
+        for count in 3..=16u8 {
+            let buttons = generic_mouse_buttons(Some(count));
+            let hotspots = generic_mouse_hotspots(&buttons);
+            assert_eq!(hotspots.len(), usize::from(count - 2));
+            let room_h = f32::from(count - 2) * (LABEL_H + LABEL_GAP) + MOUSE_MODEL_SIZE.1;
+            let both = labels_from_hotspots(
+                &hotspots,
+                MOUSE_MODEL_SIZE.0,
+                MOUSE_MODEL_SIZE.1,
+                room_h,
+                LabelDistribution::BothSides,
+                LABEL_H,
+            );
+            assert_eq!(both.len(), hotspots.len());
+            assert_clean_layout(&hotspots, &both, MOUSE_MODEL_SIZE.0);
+
+            let left = labels_from_hotspots(
+                &hotspots,
+                MOUSE_MODEL_SIZE.0,
+                MOUSE_MODEL_SIZE.1,
+                room_h,
+                LabelDistribution::LeftOnly,
+                LABEL_H,
+            );
+            assert_eq!(left.len(), hotspots.len());
+            if count <= 6 {
+                assert_clean_layout(&hotspots, &left, MOUSE_MODEL_SIZE.0);
+            } else {
+                let mut ys: Vec<f32> = left.iter().map(|label| label.y).collect();
+                ys.sort_by(f32::total_cmp);
+                for pair in ys.windows(2) {
+                    assert!(
+                        pair[1] - pair[0] >= LABEL_H + LABEL_GAP - 0.01,
+                        "cards overlap on LeftOnly for {count} buttons: {ys:?}"
+                    );
+                }
+            }
+        }
+    }
 }

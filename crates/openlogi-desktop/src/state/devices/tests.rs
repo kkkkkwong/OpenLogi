@@ -218,6 +218,7 @@ pub(super) fn online_record(key: &str) -> DeviceRecord {
         unit_id: [1; 4],
         driver_id: None,
         registry_model_id: None,
+        hid_button_count: None,
         route: None,
         receiver_brand: None,
         capture_id: None,
@@ -401,6 +402,7 @@ fn standalone_registry_identity_is_preserved_without_hidpp_model_info() {
         light_capabilities: None,
         driver_id: "litra".into(),
         registry_model_id: Some("8c901".into()),
+        hid_button_count: None,
     };
     let list = build_device_list(
         &[],

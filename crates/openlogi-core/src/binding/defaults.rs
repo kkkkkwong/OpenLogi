@@ -91,9 +91,11 @@ pub fn default_binding(button: ButtonId) -> Action {
         // and seed the same inert default.
         // A G-series keyboard's gaming keys run nothing until bound: the
         // whole cluster is taken only on the user's explicit opt-in.
-        ButtonId::Control(_) | ButtonId::Grid(_) | ButtonId::GKey(_) | ButtonId::ModeKey(_) => {
-            Action::None
-        }
+        ButtonId::Control(_)
+        | ButtonId::Grid(_)
+        | ButtonId::GKey(_)
+        | ButtonId::ModeKey(_)
+        | ButtonId::Extra(_) => Action::None,
     }
 }
 

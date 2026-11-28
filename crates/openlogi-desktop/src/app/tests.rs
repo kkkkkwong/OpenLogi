@@ -1139,6 +1139,7 @@ fn record(kind: DeviceKind, capabilities: Option<Capabilities>) -> DeviceRecord 
         unit_id: [0; 4],
         driver_id: None,
         registry_model_id: None,
+        hid_button_count: None,
         route: None,
         receiver_brand: None,
         capture_id: None,
@@ -2195,6 +2196,7 @@ fn generic_bt_mouse_standalone() -> openlogi_core::device::StandaloneDevice {
         light_capabilities: None,
         driver_id: openlogi_core::hid::GENERIC_MOUSE_DRIVER_ID.to_string(),
         registry_model_id: None,
+        hid_button_count: Some(5),
     }
 }
 
