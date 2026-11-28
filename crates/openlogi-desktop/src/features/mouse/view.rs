@@ -6,7 +6,7 @@ use std::sync::Arc;
 use gpui::{
     AnyElement, App, AppContext as _, Context, ElementId, Entity, FocusHandle, Focusable, Hsla,
     InteractiveElement, IntoElement, ParentElement, Pixels, Render, RenderOnce, SharedString, Size,
-    StatefulInteractiveElement as _, Styled, Subscription, Window, canvas, div, hsla,
+    StatefulInteractiveElement as _, Styled, Subscription, Task, Window, canvas, div, hsla,
     prelude::FluentBuilder as _, px, rgb, size,
 };
 use gpui_kit::base::{Button as BaseButton, ElementExt as _};
@@ -36,7 +36,7 @@ use crate::features::binding_editor::{Recording, RecordsShortcut, ShortcutRecord
 use crate::features::keyboard::editors::{PowerUserKind, text_editor_placeholder};
 use crate::features::profiles::{profile_canvas_status, profile_name};
 use crate::services::assets::{GlowGeometry, ResolvedAsset};
-use crate::state::{AppState, BindingLayer, DeviceKey, DeviceRecord, StateEvent};
+use crate::state::{AppState, BindingLayer, DeviceKey, StateEvent};
 use crate::ui::theme::{self, ACCENT_BLUE};
 
 const SIDE_GAP: f32 = 24.;
@@ -122,18 +122,23 @@ struct MouseWorkspaceData<'a> {
 }
 
 /// Effective remappable buttons for a generic third-party HID mouse: the
-/// report-descriptor probed set unioned with any extra standard buttons that
-/// already have stored bindings, gesture maps, or live presses.
+/// report-descriptor baseline up to 5 standard buttons (preventing phantom
+/// slots from cheap BLE chips that pad their descriptor to a full 8-bit byte),
+/// unioned with any extra standard buttons (`6..=16`) actually observed live
+/// or already configured in `config.toml`.
 fn generic_mouse_control_list(
     hid_button_count: Option<u8>,
+    discovered: Option<&BTreeSet<ButtonId>>,
     bindings: &BTreeMap<ButtonId, Action>,
     gesture_maps: &BTreeMap<ButtonId, BTreeMap<GestureDirection, Action>>,
     active: Option<MouseControlId>,
 ) -> Vec<ButtonId> {
-    let mut buttons = generic_mouse_buttons(hid_button_count);
+    let baseline = hid_button_count.map(|count| count.min(5));
+    let mut buttons = generic_mouse_buttons(baseline);
     let mut extras: BTreeSet<ButtonId> = bindings
         .keys()
         .chain(gesture_maps.keys())
+        .chain(discovered.into_iter().flatten())
         .copied()
         .filter(|b| matches!(b, ButtonId::Extra(_)))
         .collect();
@@ -148,6 +153,14 @@ fn generic_mouse_control_list(
     buttons
 }
 
+/// Parse an extra standard HID button label emitted by the agent's live event
+/// monitor (`"Button 6"` .. `"Button 16"`).
+fn parse_extra_button_monitor_label(label: &str) -> Option<ButtonId> {
+    let digits = label.strip_prefix("Button ")?;
+    let number = digits.parse::<u8>().ok()?;
+    openlogi_core::binding::ExtraButton::new(number).map(ButtonId::Extra)
+}
+
 impl<'a> MouseWorkspaceData<'a> {
     fn read(cx: &'a App) -> Option<Self> {
         AppState::try_read(cx).map(|state| {
@@ -157,11 +170,13 @@ impl<'a> MouseWorkspaceData<'a> {
                 .map(MouseControlId::from_active_button);
             let bindings = state.button_bindings();
             let gesture_maps = state.gesture_bindings();
+            let discovered = state.discovered_extra_buttons();
             let generic_buttons = record
                 .filter(|record| record.is_generic_mouse())
                 .map(|record| {
                     generic_mouse_control_list(
                         record.hid_button_count,
+                        discovered,
                         bindings,
                         gesture_maps,
                         active,
@@ -244,6 +259,10 @@ pub struct MouseModelView {
     /// The canvas area as last laid out, which the model and its cards fit
     /// inside. `None` until the first frame measures it.
     canvas_room: Option<Size<Pixels>>,
+    /// Polls the agent's live event monitor while a generic mouse is selected
+    /// so genuine hardware presses on Buttons 6–16 appear automatically without
+    /// surfacing phantom descriptor-padded slots.
+    extra_button_watcher: Option<Task<()>>,
     _state_obs: Subscription,
 }
 
@@ -314,6 +333,7 @@ impl MouseModelView {
             custom_command_input,
             shortcut_record_focus: cx.focus_handle(),
             canvas_room: None,
+            extra_button_watcher: None,
             _state_obs: state_obs,
         }
     }
@@ -547,15 +567,66 @@ impl MouseModelView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<ForceSensingFacts> {
-        self.reset_for_device(
-            AppState::try_read(cx)
-                .and_then(AppState::current_record)
-                .map(DeviceRecord::device_key),
-        );
+        let (device_key, is_generic) = AppState::try_read(cx)
+            .and_then(AppState::current_record)
+            .map_or((None, false), |record| {
+                (Some(record.device_key()), record.is_generic_mouse())
+            });
+        self.reset_for_device(device_key);
+        self.sync_extra_button_watcher(is_generic, cx);
         let press_force = self.mode.press_force_mut()?;
         let facts = ForceSensingFacts::current(cx);
         ForceSensingSlider::sync(press_force, facts.as_ref(), window, cx);
         facts
+    }
+
+    fn sync_extra_button_watcher(&mut self, is_generic: bool, cx: &mut Context<Self>) {
+        if !is_generic {
+            self.extra_button_watcher = None;
+            return;
+        }
+        if self.extra_button_watcher.is_some() {
+            return;
+        }
+        self.extra_button_watcher = Some(cx.spawn(async move |view, cx| {
+            loop {
+                let Some(sender) = cx.update(|cx| AppState::try_read(cx).map(AppState::ipc_sender))
+                else {
+                    break;
+                };
+                let (tx, rx) = tokio::sync::oneshot::channel();
+                if sender
+                    .send(crate::services::ipc::PollEventMonitor { reply: tx }.into())
+                    .is_err()
+                {
+                    break;
+                }
+                let Ok(events) = rx.await else {
+                    break;
+                };
+                for event in events {
+                    if let openlogi_ipc::MonitorEvent::Button {
+                        button,
+                        pressed: true,
+                    } = event
+                        && let Some(extra) = parse_extra_button_monitor_label(&button)
+                    {
+                        cx.update(|cx| {
+                            AppState::apply(cx, |state| {
+                                state.record_discovered_extra_button(extra)
+                            });
+                        });
+                        let _ = view.update(cx, |this, cx| {
+                            this.select(extra.into());
+                            cx.notify();
+                        });
+                    }
+                }
+                cx.background_executor()
+                    .timer(std::time::Duration::from_millis(300))
+                    .await;
+            }
+        }));
     }
 }
 

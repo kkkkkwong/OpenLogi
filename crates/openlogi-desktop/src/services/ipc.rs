@@ -68,7 +68,6 @@ use launch::spawn_agent;
 use link::Link;
 use reflex::SpawnReflex;
 use request::LinkLost;
-#[cfg(all(target_os = "macos", debug_assertions))]
 pub use request::PollEventMonitor;
 pub use request::{
     CancelFlowPairing, CancelPairing, Command, ConfirmFlowPairing, LoadConfig, PairDevice,

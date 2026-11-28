@@ -1083,16 +1083,13 @@ impl Request for UnpairDevice {
     }
 }
 
-/// Drain the agent's live event-monitor buffer for the debug Diagnostics
-/// monitor. The first poll enables monitoring agent-side; the agent
-/// auto-disables it once polls stop. An unreachable agent has nothing to
-/// drain.
-#[cfg(all(target_os = "macos", debug_assertions))]
+/// Drain the agent's live event-monitor buffer. The first poll enables
+/// monitoring agent-side; the agent auto-disables it once polls stop. An
+/// unreachable agent has nothing to drain.
 pub struct PollEventMonitor {
     pub reply: oneshot::Sender<Vec<openlogi_ipc::MonitorEvent>>,
 }
 
-#[cfg(all(target_os = "macos", debug_assertions))]
 impl Request for PollEventMonitor {
     type Answer = Vec<openlogi_ipc::MonitorEvent>;
 
@@ -1178,7 +1175,6 @@ commands! {
     ConfirmFlowPairing,
     CancelFlowPairing,
     StopFlowPairing,
-    #[cfg(all(target_os = "macos", debug_assertions))]
     PollEventMonitor,
 }
 

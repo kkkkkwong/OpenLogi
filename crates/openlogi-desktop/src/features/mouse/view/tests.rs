@@ -881,6 +881,48 @@ fn fallback_model_only_adds_thumbwheel_when_capability_is_measured() {
     );
 }
 
+#[test]
+fn generic_mouse_hides_padded_descriptor_slots_until_actually_pressed_or_bound() {
+    use openlogi_core::binding::ExtraButton;
+
+    let empty_bindings = BTreeMap::new();
+    let empty_gestures = BTreeMap::new();
+
+    // A 3-button mouse shows only MiddleClick (no fake Back/Forward).
+    assert_eq!(
+        generic_mouse_control_list(Some(3), None, &empty_bindings, &empty_gestures, None),
+        vec![ButtonId::MiddleClick]
+    );
+
+    // A generic BLE mouse whose chip pads its descriptor to 8 bits initially
+    // shows only the standard 3 remappable buttons (no phantom Button 6..8).
+    assert_eq!(
+        generic_mouse_control_list(Some(8), None, &empty_bindings, &empty_gestures, None),
+        vec![ButtonId::MiddleClick, ButtonId::Back, ButtonId::Forward]
+    );
+
+    // Once a real Button 6 press arrives from the monitor, it appears immediately.
+    let btn6 = parse_extra_button_monitor_label("Button 6").expect("Button 6 parses");
+    assert_eq!(btn6, ButtonId::Extra(ExtraButton::new(6).unwrap()));
+    assert_eq!(parse_extra_button_monitor_label("Middle Click"), None);
+    let discovered = BTreeSet::from([btn6]);
+    assert_eq!(
+        generic_mouse_control_list(
+            Some(8),
+            Some(&discovered),
+            &empty_bindings,
+            &empty_gestures,
+            None
+        ),
+        vec![
+            ButtonId::MiddleClick,
+            ButtonId::Back,
+            ButtonId::Forward,
+            btn6
+        ]
+    );
+}
+
 /// Installs the known mouse, with or without raw wheel on Back/Forward, and
 /// opens the mouse view on it with `button` selected. Callers hold
 /// `LOCALE_LOCK` in English: a locale change from another test between a

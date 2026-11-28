@@ -46,6 +46,9 @@ pub(super) struct BindingState {
     wheel_hold_buttons: BTreeSet<ButtonId>,
     /// Global keyboard F-key bindings (Esc + F1-F19).
     keyboard_bindings: BTreeMap<KeyTrigger, Action>,
+    /// Extra standard HID mouse buttons (`Button 6..=16`) actually observed
+    /// from live hardware events on each generic mouse this session.
+    discovered_extra_buttons: BTreeMap<super::DeviceKey, BTreeSet<ButtonId>>,
 }
 
 impl BindingState {
@@ -61,6 +64,7 @@ impl BindingState {
             gesture_bindings: BTreeMap::new(),
             wheel_hold_buttons: BTreeSet::new(),
             keyboard_bindings: config.keyboard.bindings.clone(),
+            discovered_extra_buttons: BTreeMap::new(),
         };
         state.refresh_device(config, persistent_key, layout);
         state
@@ -267,6 +271,40 @@ impl AppState {
     #[must_use]
     pub fn active_button(&self) -> Option<ButtonId> {
         self.bindings.active_button
+    }
+
+    /// Extra standard HID buttons (`Button 6..=16`) observed live on the
+    /// currently selected generic mouse.
+    #[must_use]
+    pub fn discovered_extra_buttons(&self) -> Option<&BTreeSet<ButtonId>> {
+        let key = self.current_record()?.device_key();
+        self.bindings.discovered_extra_buttons.get(&key)
+    }
+
+    /// Record a live extra standard HID button (`Button 6..=16`) observed from
+    /// the agent's event monitor on the currently selected generic mouse.
+    pub fn record_discovered_extra_button(&mut self, button: ButtonId) -> StateEvents {
+        if !matches!(button, ButtonId::Extra(_)) {
+            return StateEvents::default();
+        }
+        let Some(record) = self
+            .current_record()
+            .filter(|record| record.is_generic_mouse())
+        else {
+            return StateEvents::default();
+        };
+        let key = record.device_key();
+        let inserted = self
+            .bindings
+            .discovered_extra_buttons
+            .entry(key)
+            .or_default()
+            .insert(button);
+        if inserted {
+            self.for_current_device(StateEvent::BindingsChanged)
+        } else {
+            StateEvents::default()
+        }
     }
 
     /// Effective mouse bindings for the selected device and open profile.
