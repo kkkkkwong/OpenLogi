@@ -671,6 +671,12 @@ fn device_image(
     {
         return crate::services::assets::ScaledImage::fill_stage(path).into_any_element();
     }
+    if record.kind == DeviceKind::Mouse {
+        return img(crate::app_assets::GENERIC_MOUSE)
+            .max_w_full()
+            .max_h_full()
+            .into_any_element();
+    }
     // Cameras carry no depot asset, so give them a recognisable glyph on their
     // gallery card instead of the generic chip fallback.
     let icon = if matches!(record.kind, DeviceKind::Camera) {

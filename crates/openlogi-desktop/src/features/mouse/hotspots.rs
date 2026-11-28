@@ -68,17 +68,17 @@ impl Hotspot {
     }
 }
 
-/// Where the silhouette places a G-series button it has no hotspot for, when
-/// the mouse has no artwork: the wheel tilts beside the wheel, G7/G8 by the
-/// left click, G9 behind the wheel and G6 on the side.
+/// Where the generic mouse artwork places a G-series button it has no hotspot
+/// for, when the mouse has no Logitech depot render: the wheel tilts beside the
+/// wheel, G7/G8 by the left click, G9 behind the wheel and G6 on the side.
 pub(super) fn gaming_fallback_hotspot(button: ButtonId) -> Option<Hotspot> {
     let (x, y, w, h) = match button {
-        ButtonId::WheelTiltLeft => (138., 120., 38., 70.),
-        ButtonId::WheelTiltRight => (244., 120., 38., 70.),
-        ButtonId::G6 => (0., 360., 40., 50.),
-        ButtonId::G7 => (100., 60., 50., 50.),
-        ButtonId::G8 => (100., 120., 50., 50.),
-        ButtonId::G9 => (185., 215., 50., 40.),
+        ButtonId::WheelTiltLeft => (194., 94., 36., 48.),
+        ButtonId::WheelTiltRight => (250., 94., 36., 48.),
+        ButtonId::G6 => (124., 364., 56., 56.),
+        ButtonId::G7 => (150., 68., 48., 48.),
+        ButtonId::G8 => (142., 122., 48., 48.),
+        ButtonId::G9 => (232., 168., 48., 40.),
         _ => return None,
     };
     Some(Hotspot {
@@ -90,7 +90,8 @@ pub(super) fn gaming_fallback_hotspot(button: ButtonId) -> Option<Hotspot> {
     })
 }
 
-/// Fallback hotspot layout for the no-asset path (synthetic silhouette).
+/// Fallback hotspot layout for the no-asset path, aligned to the embedded
+/// generic mouse render (`600×800`, 3:4 aspect matching [`MOUSE_MODEL_SIZE`]).
 /// Primary L/R click are intentionally absent — Logi doesn't expose them
 /// as remappable and we follow the same rule everywhere.
 #[must_use]
@@ -98,47 +99,47 @@ pub fn default_hotspots(thumbwheel: bool) -> Vec<Hotspot> {
     let mut hotspots = vec![
         Hotspot {
             id: ButtonId::MiddleClick.into(),
-            x: 180.,
-            y: 110.,
-            w: 60.,
-            h: 90.,
+            x: 210.,
+            y: 90.,
+            w: 56.,
+            h: 56.,
         },
         Hotspot {
             id: ButtonId::Back.into(),
-            x: 0.,
-            y: 220.,
-            w: 40.,
-            h: 60.,
+            x: 120.,
+            y: 278.,
+            w: 56.,
+            h: 56.,
         },
         Hotspot {
             id: ButtonId::Forward.into(),
-            x: 0.,
-            y: 290.,
-            w: 40.,
-            h: 60.,
+            x: 103.,
+            y: 204.,
+            w: 56.,
+            h: 56.,
         },
         Hotspot {
             id: ButtonId::DpiToggle.into(),
-            x: 175.,
-            y: 230.,
-            w: 70.,
-            h: 40.,
+            x: 228.,
+            y: 160.,
+            w: 56.,
+            h: 56.,
         },
         Hotspot {
             id: ButtonId::GestureButton.into(),
-            x: 8.,
-            y: 380.,
-            w: 44.,
-            h: 80.,
+            x: 124.,
+            y: 364.,
+            w: 56.,
+            h: 56.,
         },
     ];
     if thumbwheel {
         hotspots.push(Hotspot {
             id: MouseControlId::ThumbwheelRotation,
-            x: 8.,
-            y: 140.,
-            w: 44.,
-            h: 70.,
+            x: 100.,
+            y: 146.,
+            w: 56.,
+            h: 56.,
         });
     }
     hotspots
@@ -198,6 +199,23 @@ mod tests {
                 )
             }),
             "primary clicks are not remappable and must stay out of the model"
+        );
+    }
+
+    #[test]
+    fn default_hotspots_place_forward_above_back() {
+        let hotspots = default_hotspots(false);
+        let center_y = |button: ButtonId| {
+            hotspots
+                .iter()
+                .find(|h| h.id == MouseControlId::Button(button))
+                .expect("navigation hotspot present")
+                .center()
+                .1
+        };
+        assert!(
+            center_y(ButtonId::Forward) < center_y(ButtonId::Back),
+            "Forward is the front/upper side button and Back is the rear/lower side button"
         );
     }
 }

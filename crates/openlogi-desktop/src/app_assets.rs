@@ -13,6 +13,13 @@ use openlogi_ui::action_icons::ActionIcons;
 /// Asset path [`AppAssets`] resolves to the embedded app logo.
 pub const LOGO: &str = "openlogi.png";
 
+/// Asset path [`AppAssets`] resolves to the embedded generic mouse render.
+///
+/// Authored on a 600×800 transparent 3:4 canvas matching
+/// `MOUSE_MODEL_SIZE` (`420×560`), used both on the Home gallery card and in
+/// the Buttons editor when a mouse has no Logitech asset depot render.
+pub const GENERIC_MOUSE: &str = "generic-mouse.png";
+
 /// The 512×512 export of the app icon, embedded into the binary.
 ///
 /// Not the 1024×1024 master: GPUI draws an image by sampling its
@@ -25,14 +32,19 @@ const LOGO_BYTES: &[u8] = include_bytes!(concat!(
     "/../../design/icon/openlogi-512.png"
 ));
 
-/// GPUI asset source: the app logo, the shared ring glyphs, then
-/// gpui-component's bundled icons for everything else.
+const GENERIC_MOUSE_BYTES: &[u8] = include_bytes!("assets/generic-mouse.png");
+
+/// GPUI asset source: the app logo, the generic mouse render, the shared ring
+/// glyphs, then gpui-component's bundled icons for everything else.
 pub struct AppAssets;
 
 impl AssetSource for AppAssets {
     fn load(&self, path: &str) -> Result<Option<Cow<'static, [u8]>>> {
         if path == LOGO {
             return Ok(Some(Cow::Borrowed(LOGO_BYTES)));
+        }
+        if path == GENERIC_MOUSE {
+            return Ok(Some(Cow::Borrowed(GENERIC_MOUSE_BYTES)));
         }
         if let Some(bytes) = ActionIcons.load(path)? {
             return Ok(Some(bytes));
@@ -51,8 +63,13 @@ mod tests {
 
     #[test]
     fn logo_ring_and_kit_assets_remain_available() {
-        let logo = AppAssets.load(LOGO).unwrap().unwrap();
-        assert!(logo.starts_with(b"\x89PNG\r\n\x1a\n"));
+        for path in [LOGO, GENERIC_MOUSE] {
+            let bytes = AppAssets.load(path).unwrap().unwrap();
+            assert!(
+                bytes.starts_with(b"\x89PNG\r\n\x1a\n"),
+                "missing PNG content for {path}"
+            );
+        }
 
         for path in [
             openlogi_ui::action_icons::RING_CANCEL_ICON,

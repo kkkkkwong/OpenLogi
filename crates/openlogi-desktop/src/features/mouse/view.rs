@@ -941,11 +941,10 @@ fn breathing_art(
                 ))
                 .into_any_element()
         }
-        None => Silhouette {
-            w: mouse_w,
-            h: mouse_h,
-        }
-        .into_any_element(),
+        None => img(crate::app_assets::GENERIC_MOUSE)
+            .w(px(mouse_w))
+            .h(px(mouse_h))
+            .into_any_element(),
     };
     div()
         .absolute()
@@ -996,62 +995,6 @@ fn hotspots_layer(
                 view,
             )
         }))
-}
-
-/// Shape-based silhouette used when no asset is cached for the device.
-///
-/// Its `rounded_*` values are illustration proportions — the body shell and the
-/// two drawn side buttons — not UI chrome, so they stay fixed rather than
-/// tracking the `Palette` radius tokens the way real cards and controls do.
-#[derive(IntoElement)]
-struct Silhouette {
-    w: f32,
-    h: f32,
-}
-
-impl RenderOnce for Silhouette {
-    fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let Self { w, h } = self;
-        let pal = theme::palette(cx);
-        div()
-            .absolute()
-            .inset_0()
-            .w(px(w))
-            .h(px(h))
-            .rounded_3xl()
-            .border_1()
-            .border_color(pal.text_muted)
-            .bg(pal.muted)
-            .child(
-                div()
-                    .absolute()
-                    .left(px(w / 2. - 14.))
-                    .top(px(90.))
-                    .w(px(28.))
-                    .h(px(110.))
-                    .rounded_md()
-                    .bg(hsla(0., 0., 0.25, 1.0)),
-            )
-            .child(
-                div()
-                    .absolute()
-                    .left(px(w / 2.))
-                    .top(px(20.))
-                    .w(px(1.))
-                    .h(px(240.))
-                    .bg(pal.border),
-            )
-            .child(
-                div()
-                    .absolute()
-                    .left(px(8.))
-                    .top(px(210.))
-                    .w(px(34.))
-                    .h(px(150.))
-                    .rounded_md()
-                    .bg(hsla(0., 0., 0.25, 1.0)),
-            )
-    }
 }
 
 fn hotspot_control(
