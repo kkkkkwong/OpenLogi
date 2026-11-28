@@ -77,6 +77,7 @@ fn held_actions(offer_gshift: bool) -> &'static [Action] {
 /// padding: the estimate of the canvas area until it is first measured.
 const MODEL_VERTICAL_RESERVE: f32 = 154.;
 
+mod hardware_caps;
 mod labels;
 pub(super) use labels::button_display_name;
 use labels::{
@@ -649,14 +650,14 @@ impl Render for MouseModelView {
 
         let hotspots_outer = hotspots.clone();
         let labels_outer = labels.clone();
-        let leader_canvas = leader_canvas(hotspots, labels, highlight, mouse_left, mouse_w);
-        let breathing_art = breathing_art(asset, mouse_left, mouse_w, mouse_h, glow);
         let model = ModelRect {
             left: mouse_left,
             width: mouse_w,
             height: mouse_h,
             card,
         };
+        let leader_canvas = leader_canvas(hotspots, labels, highlight, mouse_left, mouse_w);
+        let breathing_art = breathing_art(asset, &hotspots_outer, highlight, model, glow);
         let hotspots_layer =
             hotspots_layer(&hotspots_outer, model, hovered, active, selected, &view);
         let model_band = div()
@@ -982,11 +983,17 @@ fn leader_canvas(
 
 fn breathing_art(
     asset: Option<&ResolvedAsset>,
-    mouse_left: f32,
-    mouse_w: f32,
-    mouse_h: f32,
+    hotspots: &[Hotspot],
+    highlight: Option<MouseControlId>,
+    model: ModelRect,
     glow: Option<(Arc<GlowGeometry>, Hsla)>,
 ) -> impl IntoElement {
+    let ModelRect {
+        left: mouse_left,
+        width: mouse_w,
+        height: mouse_h,
+        ..
+    } = model;
     let device_art: AnyElement = match asset {
         Some(a) => {
             let side_w = side_view_width(a, mouse_h);
@@ -1006,10 +1013,7 @@ fn breathing_art(
                 ))
                 .into_any_element()
         }
-        None => img(crate::app_assets::GENERIC_MOUSE)
-            .w(px(mouse_w))
-            .h(px(mouse_h))
-            .into_any_element(),
+        None => hardware_caps::dynamic_mouse_art(hotspots, highlight, mouse_w, mouse_h),
     };
     div()
         .absolute()

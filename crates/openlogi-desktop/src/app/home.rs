@@ -672,10 +672,14 @@ fn device_image(
         return crate::services::assets::ScaledImage::fill_stage(path).into_any_element();
     }
     if record.kind == DeviceKind::Mouse {
-        return img(crate::app_assets::GENERIC_MOUSE)
-            .max_w_full()
-            .max_h_full()
-            .into_any_element();
+        let asset_path = if record.is_generic_mouse()
+            && record.hid_button_count.is_some_and(|count| count <= 3)
+        {
+            crate::app_assets::GENERIC_MOUSE_BASE
+        } else {
+            crate::app_assets::GENERIC_MOUSE
+        };
+        return img(asset_path).max_w_full().max_h_full().into_any_element();
     }
     // Cameras carry no depot asset, so give them a recognisable glyph on their
     // gallery card instead of the generic chip fallback.

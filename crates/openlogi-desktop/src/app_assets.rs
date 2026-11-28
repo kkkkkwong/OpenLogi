@@ -13,12 +13,18 @@ use openlogi_ui::action_icons::ActionIcons;
 /// Asset path [`AppAssets`] resolves to the embedded app logo.
 pub const LOGO: &str = "openlogi.png";
 
-/// Asset path [`AppAssets`] resolves to the embedded generic mouse render.
+/// Asset path [`AppAssets`] resolves to the embedded 5-button generic mouse render.
 ///
 /// Authored on a 600×800 transparent 3:4 canvas matching
-/// `MOUSE_MODEL_SIZE` (`420×560`), used both on the Home gallery card and in
-/// the Buttons editor when a mouse has no Logitech asset depot render.
+/// `MOUSE_MODEL_SIZE` (`420×560`), used when a mouse without a Logitech depot
+/// render has standard Back + Forward side buttons.
 pub const GENERIC_MOUSE: &str = "generic-mouse.png";
+
+/// Asset path [`AppAssets`] resolves to the smooth 3-button generic mouse base
+/// shell (no side buttons). Pixel-aligned (`600×800`, 3:4) with
+/// [`GENERIC_MOUSE`] so mice without Back/Forward render cleanly without fake
+/// side buttons.
+pub const GENERIC_MOUSE_BASE: &str = "generic-mouse-base.png";
 
 /// The 512×512 export of the app icon, embedded into the binary.
 ///
@@ -33,8 +39,9 @@ const LOGO_BYTES: &[u8] = include_bytes!(concat!(
 ));
 
 const GENERIC_MOUSE_BYTES: &[u8] = include_bytes!("assets/generic-mouse.png");
+const GENERIC_MOUSE_BASE_BYTES: &[u8] = include_bytes!("assets/generic-mouse-base.png");
 
-/// GPUI asset source: the app logo, the generic mouse render, the shared ring
+/// GPUI asset source: the app logo, the generic mouse renders, the shared ring
 /// glyphs, then gpui-component's bundled icons for everything else.
 pub struct AppAssets;
 
@@ -45,6 +52,9 @@ impl AssetSource for AppAssets {
         }
         if path == GENERIC_MOUSE {
             return Ok(Some(Cow::Borrowed(GENERIC_MOUSE_BYTES)));
+        }
+        if path == GENERIC_MOUSE_BASE {
+            return Ok(Some(Cow::Borrowed(GENERIC_MOUSE_BASE_BYTES)));
         }
         if let Some(bytes) = ActionIcons.load(path)? {
             return Ok(Some(bytes));
@@ -63,7 +73,7 @@ mod tests {
 
     #[test]
     fn logo_ring_and_kit_assets_remain_available() {
-        for path in [LOGO, GENERIC_MOUSE] {
+        for path in [LOGO, GENERIC_MOUSE, GENERIC_MOUSE_BASE] {
             let bytes = AppAssets.load(path).unwrap().unwrap();
             assert!(
                 bytes.starts_with(b"\x89PNG\r\n\x1a\n"),
