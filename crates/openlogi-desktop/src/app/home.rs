@@ -13,7 +13,7 @@ use std::sync::Arc;
 use gpui::{
     Anchor, AnyElement, App, AppContext as _, Context, Div, ElementId, Hsla, InteractiveElement,
     IntoElement, ParentElement, Rems, SharedString, StatefulInteractiveElement as _, Styled, Svg,
-    Window, canvas, div, fill, point, prelude::FluentBuilder as _, px, rems, rgb, svg,
+    Window, canvas, div, fill, img, point, prelude::FluentBuilder as _, px, rems, rgb, svg,
 };
 use gpui_kit::base::Button as BaseButton;
 use gpui_kit::component::{

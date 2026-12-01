@@ -328,13 +328,19 @@ pub(crate) fn watch_nodes()
     HID_BACKEND.watch().map_err(backend_error)
 }
 
-/// The vendor ids of the devices behind the node `id` names, or `None` when it
+/// Whether any device behind the node `id` names is watched by hotplug
+/// (Logitech or a generic third-party HID mouse), or `None` when the node
 /// could not be queried.
-pub(crate) async fn node_vendor_ids(
-    id: &async_hid::DeviceId,
-) -> Option<impl Iterator<Item = u16> + use<>> {
+pub(crate) async fn node_is_watched(id: &async_hid::DeviceId) -> Option<bool> {
     match HID_BACKEND.query_devices(id).await {
-        Ok(devices) => Some(devices.map(|device| device.vendor_id)),
+        Ok(mut devices) => Some(devices.any(|device| {
+            hotplug::is_watched_hid_node(
+                device.vendor_id,
+                device.usage_page,
+                device.usage_id,
+                Some(device.name.as_str()),
+            )
+        })),
         Err(error) => {
             debug!(%error, "arriving HID node could not be queried");
             None
